@@ -50,6 +50,8 @@ export interface SofiaStrikeData {
   /** El mismo agresor en la referencia anterior (flechas ▲▼). */
   netoPrev: number;
 }
+/** Color del Imán GEX × lado en esta vista (distinto a los imanes por defecto). */
+const GEXL = "#7c3aed";
 const ACCION_COLOR: Record<Accion, string> = {
   "Compra call": C.callTxt, "Venta put": C.callTxt, "Compra put": C.putTxt, "Venta call": C.putTxt,
 };
@@ -95,6 +97,17 @@ interface Props {
   dots?: { id: number; time: number; premium: number; dir: "arriba" | "abajo" | null; strike: number; type: string; size: number }[];
   /** Strikes con volumen delta inusual (franja naranja). */
   spikes?: { strike: number; side: "arriba" | "abajo"; contracts: number }[];
+  /**
+   * Imán GEX × lado (Prueba 2, Carlos 2-dic: "ya tienen los imanes por defecto y quiero que me agregues el
+   * GEX × lado"): strike de más |GEX| con el lado del agresor. Va APARTE de los imanes por defecto: chip
+   * morado con borde punteado y marca ◆ en la columna de GEX.
+   */
+  gexLado?: FlowMagnets | null;
+  /**
+   * Barras de posicionamiento ya calculadas (Prueba 2: flujo estricto de los PDF, contratos netos del día).
+   * Si viene, manda sobre el volumen por minuto (que queda de respaldo).
+   */
+  barras?: Map<number, number> | null;
 }
 
 const nf = (v: number) => Math.round(v).toLocaleString("en-US");
@@ -149,12 +162,21 @@ export default function VisionFuturaSofiaView(p: Props) {
         bars.set(k, d.bar); neto1.set(k, d.neto); neto0.set(k, d.netoPrev);
         accionBy.set(k, { accion: d.accion, n: d.accionN });
       }
+    } else if (p.barras && p.barras.size) {
+      for (const [k, v] of p.barras) if (strikes.has(k)) bars.set(k, v);
     } else if (p.minutes) for (const [k, d] of dia) bars.set(k, d.cA + d.pB - d.cB - d.pA);
     else for (const b of p.fallbackBars) if (strikes.has(b.strike)) bars.set(b.strike, b.net);
+    // Etiqueta = COLOR DE LA BARRA + LADO DEL AGRESOR (Carlos, 2-dic: "7,395 debería ser Compra call pero dice
+    // Venta put… verde + azul = Compra call, morada + azul = Compra put, verde + rojo = Venta put, morada +
+    // rojo = Venta call"). Así nunca contradice a la barra ni a Ventas/Compras. Contratos = los del día de esa
+    // misma acción. Sin agresor (0): la acción del día que va con el color de la barra.
     for (const [k, d] of dia) {
-      let accion: Accion | null = null, n = 0;
-      const opts: [Accion, number][] = [["Compra call", d.cA], ["Compra put", d.pA], ["Venta call", d.cB], ["Venta put", d.pB]];
-      for (const [a, v] of opts) if (v > n) { accion = a; n = v; }
+      const bar = bars.get(k) ?? 0;
+      const ag = neto1.get(k) ?? 0;
+      let accion: Accion | null = null;
+      if (bar > 0) accion = ag > 0 ? "Compra call" : ag < 0 ? "Venta put" : d.cA >= d.pB ? "Compra call" : "Venta put";
+      else if (bar < 0) accion = ag > 0 ? "Compra put" : ag < 0 ? "Venta call" : d.pA >= d.cB ? "Compra put" : "Venta call";
+      const n = accion === "Compra call" ? d.cA : accion === "Compra put" ? d.pA : accion === "Venta call" ? d.cB : accion === "Venta put" ? d.pB : 0;
       accionBy.set(k, { accion, n });
     }
     const maxBar = Math.max(1, ...[...bars.values()].map(Math.abs));
@@ -166,7 +188,7 @@ export default function VisionFuturaSofiaView(p: Props) {
       if (r.gex < 0 && (starNeg == null || r.gex < (p.rows.find((x) => x.strike === starNeg)?.gex ?? 0))) starNeg = r.strike;
     }
     return { neto1, neto0, bars, accionBy, maxBar, maxAgg, maxGex, starPos, starNeg };
-  }, [p.rows, p.minutes, p.aggMinutes, p.toT, p.sessionOpen, p.fallbackBars, p.override]);
+  }, [p.rows, p.minutes, p.aggMinutes, p.toT, p.sessionOpen, p.fallbackBars, p.override, p.barras]);
   const fA = p.fmtAgg ?? nf;
   const cp = { precio: true, agresor: true, imanes: true, poc: false, inusuales: false, volDelta: false, ...(p.capas ?? {}) };
   const fC = p.fmtCont ?? nf;
@@ -236,10 +258,21 @@ export default function VisionFuturaSofiaView(p: Props) {
     }
     return d;
   };
+  const gexPos = p.gexLado?.pos ?? null;
+  const gexNeg = p.gexLado?.neg ?? null;
   const imanPos = cp.imanes ? p.magnets?.now.pos ?? null : null;
   const imanNeg = cp.imanes ? p.magnets?.now.neg ?? null : null;
   const ticks = [0, 60, 120, 180, 240, 300, 360].map((m) => open + m * 60 + 30 * 60).filter((t) => t <= close);
 
+  const ChipD = ({ x, y, txt }: { x: number; y: number; txt: string }) => {
+    const w = txt.length * 5.4 + 14;
+    return (
+      <g>
+        <rect x={x} y={y - 8} width={w} height={16} rx={8} fill="#f5f0ff" stroke={GEXL} strokeWidth={1.2} strokeDasharray="3 2" />
+        <text x={x + w / 2} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={GEXL}>{txt}</text>
+      </g>
+    );
+  };
   const Chip = ({ x, y, txt, color }: { x: number; y: number; txt: string; color: string }) => {
     const w = txt.length * 5.6 + 14;
     return (
@@ -303,6 +336,9 @@ export default function VisionFuturaSofiaView(p: Props) {
               )}
               {star && <rect x={X.gexL} y={y + 2} width={X.gexW} height={ROW - 4} rx={3} fill="none" stroke={r.gex > 0 ? "#e0b030" : C.gexNeg} strokeWidth={1.4} />}
               <text x={r.gex < 0 ? X.gexAxis + 4 : X.gexL + 4} y={cy} fontSize={10} fill={C.text}>{star ? "★ " : ""}{r.gex ? fmtGex(r.gex) : ""}</text>
+              {(gexPos?.strike === r.strike || gexNeg?.strike === r.strike) && (
+                <text x={X.gexW + 2} y={cy} fontSize={11} fontWeight={700} fill={GEXL}>◆<title>{`Imán GEX × lado ${gexPos?.strike === r.strike ? "+" : "−"} ${nf(r.strike)}`}</title></text>
+              )}
               {/* Strike (Magneto = celda amarilla rellena) */}
               {p.magneto != null && Math.abs(p.magneto - r.strike) < 1e-6 && (
                 <rect x={X.gexW + 10} y={y + 2} width={X.strikeR - X.gexW - 6} height={ROW - 4} rx={3} fill="#fde047"><title>{`Magneto ${nf(r.strike)}`}</title></rect>
@@ -383,6 +419,19 @@ export default function VisionFuturaSofiaView(p: Props) {
         {p.techo && inRange(p.techo.strike) && <Chip x={nowX + 6} y={yOf(p.techo.strike) - (imanNeg?.strike === p.techo.strike ? 16 : 0)} txt={`Techo ${nf(p.techo.strike)} · ${nf(p.techo.score)}`} color={C.techo} />}
         {p.piso && inRange(p.piso.strike) && <Chip x={nowX + 6} y={yOf(p.piso.strike) + (imanPos?.strike === p.piso.strike ? 16 : 0)} txt={`Piso ${nf(p.piso.strike)} · ${nf(p.piso.score)}`} color={C.piso} />}
 
+        {/* Imán GEX × lado (aparte de los imanes por defecto) */}
+        {gexPos && inRange(gexPos.strike) && (
+          <g>
+            <line x1={nowX} x2={X.midR} y1={yOf(gexPos.strike)} y2={yOf(gexPos.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />
+            <ChipD x={X.midR - 200} y={yOf(gexPos.strike) + (imanPos?.strike === gexPos.strike ? 16 : 0)} txt={`GEX × lado + ${nf(gexPos.strike)} · ${nf(gexPos.fuerza)}M · compras ${nf(gexPos.lado ?? 0)}`} />
+          </g>
+        )}
+        {gexNeg && inRange(gexNeg.strike) && (
+          <g>
+            <line x1={nowX} x2={X.midR} y1={yOf(gexNeg.strike)} y2={yOf(gexNeg.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />
+            <ChipD x={X.midR - 200} y={yOf(gexNeg.strike) + (imanNeg?.strike === gexNeg.strike ? 16 : 0)} txt={`GEX × lado − ${nf(gexNeg.strike)} · ${nf(gexNeg.fuerza)}M · ventas ${nf(Math.abs(gexNeg.lado ?? 0))}`} />
+          </g>
+        )}
         {/* Eje de tiempo */}
         {ticks.map((t) => <text key={t} x={xT(t)} y={H - 6} textAnchor="middle" fontSize={10} fill={C.muted}>{hhmm(t)}</text>)}
         <text x={nowX} y={H - 6} textAnchor="middle" fontSize={10} fontWeight={700} fill={C.text}>ahora {hhmmss(p.toT)}</text>
@@ -390,7 +439,7 @@ export default function VisionFuturaSofiaView(p: Props) {
       <div style={{ fontSize: 11, color: C.muted, padding: "4px 6px 0" }}>
         {p.footnote ?? <>Ventas / Compras = contratos netos de la sesión por strike × |delta| (al ask − al bid, calls + puts; gana un lado); ▲▼ = contra hace 1 min.
         Imán + = más compras netas a ±50 pts del precio, Imán − = más ventas netas. Etiqueta y Contratos = lo que más se hizo en el strike en la sesión (azul compra, rojo venta).
-        Barras = calls compradas + puts vendidas (verde) contra puts compradas + calls vendidas (morado), del día.</>}
+        Barras = calls compradas + puts vendidas (verde) contra puts compradas + calls vendidas (morado), del día{p.barras && p.barras.size ? ", solo trades ≥ $10K llenados en el ask o en el bid (flujo estricto)" : ""}.</>}
       </div>
     </div>
   );

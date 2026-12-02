@@ -1832,6 +1832,11 @@ export default function VisionFuturaTab() {
             ariaLabel={ladder === "prueba" ? "Escalera Prueba estilo SofIA" : undefined}
             magneto={ladder === "prueba" ? magnetoStrike(view.keyLevels, view.rows.map((r) => r.spx)) : null}
             gammaTotal={ladder === "prueba" ? view.netGex ?? null : null}
+            gexLado={ladder === "prueba2" && layers.iman_gex ? gexMagnets : null}
+            // Prueba 2 (Carlos, 2-dic 13:57: "tenemos que mejorar los posicionamientos… 7,385, 7,380, 7,375,
+            // 7,370 y 7,430 SofIA los tiene morados"): barras = flujo estricto de /prueba2 (contratos netos del
+            // día). Contra SofIA 13:56 (15 strikes): estricto 10/15 vs volumen completo 7/15. Respaldo: volumen.
+            barras={ladder === "prueba2" && prueba && prueba.data.cur.some((x) => x.net !== 0) ? new Map(prueba.data.cur.map((x) => [x.strike, x.net] as [number, number])) : null}
             capas={{
               precio: layers.precio,
               agresor: layers.agresor,
