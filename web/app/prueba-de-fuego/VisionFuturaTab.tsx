@@ -45,6 +45,8 @@ import { CUMULATIVE_MAGNET_TUNING, FLOW_MAGNET_TUNING, GEX_SIDE_MAGNET_TUNING, S
 import { NET_PERIODS, netBars, pickBase, snapOf, type NetPeriod, type NetSnap } from "@/lib/visionFuturaNetPeriod";
 import { backupPositions, buildLadder, fmtPrueba, hasAggressor, keepPrevious, PRUEBA_WINDOWS, windowLabel, type PruebaLadder, type PruebaResponse, type PruebaUnit, type PruebaWindow } from "@/lib/visionFuturaPrueba";
 import VisionFuturaPruebaPanel from "./VisionFuturaPruebaPanel";
+import { analyzePremarket } from "@/lib/visionFuturaPremarketChart";
+import { unusualDots } from "@/lib/visionFuturaMultiExp";
 import VisionFuturaSofiaView, { type Accion, type SofiaStrikeData } from "./VisionFuturaSofiaView";
 import { pesarPorDelta } from "@/lib/visionFuturaPrueba2";
 import VisionFuturaChart, { DEFAULT_LAYERS, LAYERS, type CandleBar, type HistoryPoint, type LayerKey, type PruebaChart, type VixStrip } from "./VisionFuturaChart";
@@ -375,6 +377,12 @@ function pesoDeltaCached(by: Map<number, StrikeMinute[]>, exp: string, candles: 
   }, spot);
   deltaCache.set(by, { key, out });
   return out;
+}
+/** Strike de la escalera donde cae el Magneto (el más cercano al nivel "magneto"). */
+function magnetoStrike(levels: { kind: string; spx: number }[] | undefined, strikes: number[]): number | null {
+  const m = levels?.find((k) => k.kind === "magneto")?.spx;
+  if (m == null || !strikes.length) return null;
+  return strikes.reduce((b, k) => (Math.abs(k - m) < Math.abs(b - m) ? k : b), strikes[0]);
 }
 /** Acciones abiertas con el buscador (las más recientes primero). */
 const KEY_RECENT = "visionary.visionFutura.recientes";
@@ -1220,12 +1228,36 @@ export default function VisionFuturaTab() {
       if (!d) { d = { bar: 0, accion: null, accionN: 0, neto: 0, netoPrev: 0 }; out.set(k, d); }
       return d;
     };
+    // Opción A (Carlos, 2-dic: "7,375 dice Venta put cuando debería ser Compra call… trata de mejorarlo con
+    // la opción A"): la etiqueta y Contratos usan LA MISMA VENTANA que Ventas/Compras (botón "Agresor").
+    // Con 5m/15m/30m/1h = lo que CRECIÓ cada caso en esa ventana (día hasta ahora − día hasta hace N min,
+    // solo en su dirección); con "Día" = el día completo. Las barras siguen siendo el acumulado del día.
+    const ACC: [Accion, "largoCall" | "largoPut" | "cortoCall" | "cortoPut", 1 | -1][] = [
+      ["Compra call", "largoCall", 1], ["Compra put", "largoPut", -1], ["Venta call", "cortoCall", -1], ["Venta put", "cortoPut", 1],
+    ];
+    const winBuckets = prueba && !pruebaView?.chart.backup ? (() => {
+      const prev = new Map(prueba.data.prev.map((x) => [x.strike, x.buckets]));
+      const m = new Map<number, Record<string, number>>();
+      for (const c of prueba.data.cur) {
+        const pb = prueba.data.window === "1D" ? null : prev.get(c.strike);
+        const r: Record<string, number> = {};
+        for (const [, k, sg] of ACC) r[k] = Math.max(0, sg * ((c.buckets[k] ?? 0) - (pb?.[k] ?? 0)));
+        m.set(c.strike, r);
+      }
+      return m;
+    })() : null;
     if (pruebaView) {
-      for (const b of pruebaView.ladder.bars) {
-        const d = get(b.strike);
-        d.bar = b.net;
-        const opts: [Accion, number][] = [["Compra call", b.buckets.largoCall], ["Compra put", b.buckets.largoPut], ["Venta call", b.buckets.cortoCall], ["Venta put", b.buckets.cortoPut]];
-        for (const [a, v] of opts) if (Math.abs(v) > d.accionN) { d.accion = a; d.accionN = Math.abs(v); }
+      for (const b of pruebaView.ladder.bars) get(b.strike).bar = b.net;
+      if (winBuckets) {
+        for (const [k, r] of winBuckets) {
+          const d = get(k);
+          for (const [a, key] of ACC) if (r[key] > d.accionN) { d.accion = a; d.accionN = r[key]; }
+        }
+      } else {
+        for (const b of pruebaView.ladder.bars) {
+          const d = get(b.strike);
+          for (const [a, key] of ACC) if (Math.abs(b.buckets[key]) > d.accionN) { d.accion = a; d.accionN = Math.abs(b.buckets[key]); }
+        }
       }
     } else {
       for (const b of pruebaNetBars) get(b.strike).bar = b.net;
@@ -1750,7 +1782,11 @@ export default function VisionFuturaTab() {
         )}
         {(ladder === "prueba2" || ladder === "prueba") && view.rows.length > 0 ? (
           // Prueba 2 con el diseño de SofIA (Carlos, 2-dic: "así quiero que se vea Prueba 2"); Prueba con el
-          // mismo diseño pero sus propios datos (pruebaSofia).
+          // mismo diseño pero sus propios datos (pruebaSofia). En Prueba, el panel VIX · SPY · QQQ va pegado a
+          // la derecha de la escalera, con su borde de arriba alineado al de la gráfica (Carlos, 2-dic:
+          // "alinéame el VIX, SPY y QQQ con la gráfica del SPX, que siempre me salga de ese lado").
+          <div style={{ display: "flex", gap: 12, alignItems: "flex-start", flexWrap: "wrap" }}>
+          <div style={{ flex: "1 1 640px", minWidth: 0 }}>
           <VisionFuturaSofiaView
             rows={(() => {
               const spot = view.spot.spx;
@@ -1778,13 +1814,39 @@ export default function VisionFuturaTab() {
             fmtCont={ladder === "prueba" ? (v) => fmtPrueba(v, prueba?.data.unit ?? pruebaUnit).replace(/^[+−]/, "") : undefined}
             vsLabel={ladder === "prueba" ? `▲▼ vs ${windowLabel(pruebaWin)} antes` : undefined}
             ariaLabel={ladder === "prueba" ? "Escalera Prueba estilo SofIA" : undefined}
-            footnote={ladder === "prueba" ? `Mismos datos de Prueba con el diseño de SofIA. Ventas / Compras = agresor de Prueba en $ de prima (ventana ${windowLabel(pruebaWin)}; ▲▼ = contra la ventana anterior). Barras, etiqueta y Contratos = posicionamiento de Prueba del día (${(prueba?.data.unit ?? pruebaUnit) === "delta" ? "$ de delta" : "contratos"}). Imán + / Imán − = Imán GEX × lado; Piso / Techo = los clave de Prueba.` : undefined}
+            magneto={ladder === "prueba" ? magnetoStrike(view.keyLevels, view.rows.map((r) => r.spx)) : null}
+            gammaTotal={ladder === "prueba" ? view.netGex ?? null : null}
+            capas={{
+              precio: layers.precio,
+              agresor: layers.agresor,
+              imanes: ladder === "prueba2" ? layers.imanes_sofia : layers.iman_gex,
+              poc: layers.poc,
+              inusuales: layers.inusuales_ms && !isNightInst,
+              volDelta: layers.volumen_delta,
+            }}
+            poc={layers.poc ? analyzePremarket(chartCandles.filter((c) => c.time < (tick ? cursorSec : Infinity))).poc : null}
+            dots={layers.inusuales_ms ? unusualDots((tick ? replayUnusualMs : data.marketSnack?.unusual) ?? []) : []}
+            spikes={layers.volumen_delta && vol && !isNightInst ? detectVolumeSpikes(vol.minutes, tick ? Math.floor(cursorSec / 60) * 60 : vol.asOfT, vol.sessionOpen) : []}
+            footnote={ladder === "prueba" ? `Mismos datos de Prueba con el diseño de SofIA. Ventas / Compras = agresor de Prueba en $ de prima (ventana ${windowLabel(pruebaWin)}; ▲▼ = contra la ventana anterior). Etiqueta y Contratos = el caso que más creció en la MISMA ventana (${windowLabel(pruebaWin)}${pruebaWin === "1D" ? ", día completo" : ""}). Barras = posicionamiento de Prueba acumulado del día (${(prueba?.data.unit ?? pruebaUnit) === "delta" ? "$ de delta" : "contratos"}). Imán + / Imán − = Imán GEX × lado; Piso / Techo = los clave de Prueba.` : undefined}
             piso={pruebaView?.ladder.pisos[0] ? { strike: pruebaView.ladder.pisos[0].strike, score: pruebaView.ladder.pisos[0].score } : null}
             techo={pruebaView?.ladder.techos[0] ? { strike: pruebaView.ladder.techos[0].strike, score: pruebaView.ladder.techos[0].score } : null}
             fallbackBars={pruebaView?.ladder.bars.map((b) => ({ strike: b.strike, net: b.net })) ?? []}
             esLabel={labels.future ?? "/ES"}
             mainLabel={labels.main}
           />
+          </div>
+          {ladder === "prueba" && (
+            <VisionFuturaContextPanel
+              // Alineado con la escalera: todo el día (9:30–16:00) y el mismo minuto que la escalera.
+              zoomMinutes={null}
+              replayDate={tick && replay ? replay.date : null}
+              untilSec={tick ? cursorSec : vol ? vol.asOfT : null}
+              hideTech
+              claro
+              compacto
+            />
+          )}
+          </div>
         ) : view.rows.length === 0 ? (
           <div className="wheel-empty">{levelsSrc} no devolvió contratos para {view.expiration}.</div>
         ) : (
@@ -1894,12 +1956,13 @@ export default function VisionFuturaTab() {
         </button>
         {showTable && view.rows.length > 0 && <Ladder rows={view.rows} spot={view.spot.spx} maxGex={maxGex} />}
       </div>
-      <VisionFuturaContextPanel
-        zoomMinutes={zoom}
-        replayDate={tick && replay ? replay.date : null}
-        untilSec={tick ? cursorSec : null}
-        hideTech={ladder === "prueba"}
-      />
+      {!(ladder === "prueba" && view.rows.length > 0) && (
+        <VisionFuturaContextPanel
+          zoomMinutes={zoom}
+          replayDate={tick && replay ? replay.date : null}
+          untilSec={tick ? cursorSec : null}
+        />
+      )}
       </div>
 
       <VisionFuturaRetest

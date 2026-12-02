@@ -19,6 +19,10 @@ const MAG_NEG = "#f97066";
 const UP = "#12b76a";
 const DOWN = "#a855f7"; // mismo morado del posicionamiento (abajo)
 const GRID = "#263049";
+/** Tema claro (vista Prueba, Carlos 2-dic: "ponlo con el mismo diseño así como está el mapa"). */
+interface Tema { price: string; pos: string; neg: string; grid: string; fondo: string; texto: string; muted: string; prev: string }
+const OSCURO: Tema = { price: PRICE, pos: MAG_POS, neg: MAG_NEG, grid: GRID, fondo: "rgba(255,255,255,0.02)", texto: "var(--text)", muted: "var(--faint)", prev: "#6b7591" };
+const CLARO: Tema = { price: "#2b2540", pos: "#3b82f6", neg: "#f08a5d", grid: "rgba(120,100,170,0.18)", fondo: "#efeaf8", texto: "#2b2540", muted: "#7a7194", prev: "#9a90b8" };
 
 const LIVE_MS = 30_000;
 
@@ -74,9 +78,14 @@ interface Props {
   untilSec?: number | null;
   /** Sin el "Vigía tecnológico" (vista Prueba; Carlos, 2-dic: "en Prueba sácame eso de vista tecnológica"). */
   hideTech?: boolean;
+  /** Diseño claro como la escalera de Prueba. */
+  claro?: boolean;
+  /** Dentro de la tarjeta de la escalera (Prueba): 300 px y sin caja de tarjeta oscura. */
+  compacto?: boolean;
 }
 
-export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, untilSec, hideTech }: Props) {
+export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, untilSec, hideTech, claro, compacto }: Props) {
+  const T = claro ? CLARO : OSCURO;
   const [data, setData] = useState<ContextPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -119,19 +128,19 @@ export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, unti
   const until = untilSec ?? Infinity;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12, flex: "0 0 360px", minWidth: 300 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 12, flex: compacto ? "0 0 300px" : "0 0 360px", minWidth: compacto ? 260 : 300 }}>
       {data && win && !hideTech && (
         <TechWatch data={data} win={win} until={until} index={index} measure={measure}
           setIndex={(i) => { setIndex(i); save("techIndex", i); }}
           setMeasure={(m) => { setMeasure(m); save("techMeasure", m); }} />
       )}
-      <div className="card" style={{ gap: 8, padding: 16 }}>
+      <div className="card" style={{ gap: 8, padding: 16, ...(claro ? { background: "#f7f4fc", borderColor: "#ddd3f0", color: T.texto } : {}) }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-          <b style={{ fontSize: 14 }}>VIX · SPY · QQQ</b>
-          <span style={{ fontSize: 12, color: "var(--muted)" }}>
+          <b style={{ fontSize: 14, color: claro ? T.texto : undefined }}>VIX · SPY · QQQ</b>
+          <span style={{ fontSize: 12, color: claro ? T.muted : "var(--muted)" }}>
             {data && win ? `hasta ${hm(Math.min(lastSec, win.close))}` : ""}{" "}
             <button onClick={() => { setHidden(!hidden); save("ctxHidden", hidden ? "0" : "1"); }}
-              style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: 12, padding: 0, marginLeft: 6 }}>
+              style={{ background: "none", border: "none", color: claro ? T.muted : "var(--muted)", cursor: "pointer", fontSize: 12, padding: 0, marginLeft: 6 }}>
               {hidden ? "mostrar" : "ocultar"}
             </button>
           </span>
@@ -139,14 +148,14 @@ export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, unti
         {error && <div style={{ fontSize: 12, color: "var(--amber-text)" }}>Sin datos: {error}</div>}
         {!hidden && data && win && (
           <>
-            {data.symbols.map((s) => <MiniChart key={s.sym} s={s} win={win} until={until} showAxis={s.sym === "QQQ"} />)}
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 11, color: "var(--muted)" }}>
-              <span><span style={{ color: PRICE }}>—</span> Precio</span>
-              <span><span style={{ color: MAG_POS }}>—</span> Imán +</span>
-              <span><span style={{ color: MAG_NEG }}>—</span> Imán −</span>
+            {data.symbols.map((s) => <MiniChart key={s.sym} s={s} win={win} until={until} showAxis={s.sym === "QQQ"} T={T} />)}
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 11, color: claro ? T.muted : "var(--muted)" }}>
+              <span><span style={{ color: T.price }}>—</span> Precio</span>
+              <span><span style={{ color: T.pos }}>—</span> Imán +</span>
+              <span><span style={{ color: T.neg }}>—</span> Imán −</span>
               <span>▲▼ imán fuera de la escala (línea en la orilla)</span>
             </div>
-            <div style={{ fontSize: 11, color: "var(--faint)", lineHeight: 1.45 }}>
+            <div style={{ fontSize: 11, color: claro ? T.muted : "var(--faint)", lineHeight: 1.45 }}>
               Imán +: mayor gamma positiva; imán −: mayor gamma negativa; a ±25 % del precio en el VIX y ±1 % en SPY y QQQ.
               Al minuto cerrado, con la misma hora que la gráfica principal. Contexto visual. En vivo: grabación del día
               {data.symbols.some((s) => s.magnets.some((m) => m.rebuilt)) ? "; los minutos sin grabación se reconstruyen con el OI del día y la gamma al precio de ese minuto" : ""}
@@ -160,7 +169,7 @@ export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, unti
 }
 
 // ── Mini gráfica de VIX / SPY / QQQ ──
-function MiniChart({ s, win, until, showAxis }: { s: ContextSymbolView; win: { open: number; close: number }; until: number; showAxis: boolean }) {
+function MiniChart({ s, win, until, showAxis, T = OSCURO }: { s: ContextSymbolView; win: { open: number; close: number }; until: number; showAxis: boolean; T?: Tema }) {
   const [ref, W] = useWidth<HTMLDivElement>();
   const H = 64, AX = showAxis ? 16 : 0, PADR = 10;
   const pts = s.line.filter((p) => p.t >= win.open && p.t <= win.close && p.t <= until);
@@ -214,27 +223,27 @@ function MiniChart({ s, win, until, showAxis }: { s: ContextSymbolView; win: { o
     <div ref={ref} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <div title={chg != null ? `${s.sym} ${pct(chg)} en el día` : undefined}
         style={{ fontSize: 12, fontVariantNumeric: "tabular-nums", display: "flex", gap: 5, flexWrap: "nowrap", whiteSpace: "nowrap", alignItems: "baseline", overflow: "hidden" }}>
-        <b style={{ color: "var(--text)" }}>{s.sym} {fx(price, s.digits)}</b>
-        <span style={{ color: "var(--faint)" }}>·</span>
-        <span style={{ color: MAG_POS }}>+ {fx(posNow, s.digits)}{dist(posNow)}</span>
-        <span style={{ color: "var(--faint)" }}>·</span>
-        <span style={{ color: MAG_NEG }}>− {fx(negNow, s.digits)}{dist(negNow)}</span>
+        <b style={{ color: T.texto }}>{s.sym} {fx(price, s.digits)}</b>
+        <span style={{ color: T.muted }}>·</span>
+        <span style={{ color: T.pos }}>+ {fx(posNow, s.digits)}{dist(posNow)}</span>
+        <span style={{ color: T.muted }}>·</span>
+        <span style={{ color: T.neg }}>− {fx(negNow, s.digits)}{dist(negNow)}</span>
       </div>
       <svg width={W} height={H + AX} style={{ display: "block" }}>
-        <rect x={0} y={0} width={W - PADR} height={H} fill="rgba(255,255,255,0.02)" stroke={GRID} strokeWidth={0.6} />
-        {ticks.map((t) => <line key={t} x1={x(t)} x2={x(t)} y1={0} y2={H} stroke={GRID} strokeWidth={0.5} />)}
+        <rect x={0} y={0} width={W - PADR} height={H} fill={T.fondo} stroke={T.grid} strokeWidth={0.6} />
+        {ticks.map((t) => <line key={t} x1={x(t)} x2={x(t)} y1={0} y2={H} stroke={T.grid} strokeWidth={0.5} />)}
         {s.prevClose != null && inScale(s.prevClose) && (
-          <line x1={0} x2={W - PADR} y1={y(s.prevClose)} y2={y(s.prevClose)} stroke="#6b7591" strokeDasharray="2 3" strokeWidth={0.8} />
+          <line x1={0} x2={W - PADR} y1={y(s.prevClose)} y2={y(s.prevClose)} stroke={T.prev} strokeDasharray="2 3" strokeWidth={0.8} />
         )}
-        <path d={stepPath("pos")} fill="none" stroke={MAG_POS} strokeWidth={1.4} opacity={0.9} />
-        <path d={stepPath("neg")} fill="none" stroke={MAG_NEG} strokeWidth={1.4} opacity={0.9} />
-        <path d={pricePath} fill="none" stroke={PRICE} strokeWidth={1.4} />
+        <path d={stepPath("pos")} fill="none" stroke={T.pos} strokeWidth={1.4} opacity={0.9} />
+        <path d={stepPath("neg")} fill="none" stroke={T.neg} strokeWidth={1.4} opacity={0.9} />
+        <path d={pricePath} fill="none" stroke={T.price} strokeWidth={1.4} />
         {/* Imanes actuales en la orilla derecha: punta de flecha (▲▼ si están fuera de la escala) */}
-        {([[posNow, MAG_POS], [negNow, MAG_NEG]] as const).map(([v, col], i) => v == null ? null : inScale(v)
+        {([[posNow, T.pos], [negNow, T.neg]] as const).map(([v, col], i) => v == null ? null : inScale(v)
           ? <polygon key={i} points={`${W - PADR + 1},${y(v)} ${W - 1},${y(v) - 4} ${W - 1},${y(v) + 4}`} fill={col} />
           : <text key={i} x={W - 5} y={v > hi ? 9 : H - 1} fontSize={9} fill={col} textAnchor="middle">{v > hi ? "▲" : "▼"}</text>)}
-        {pts.length > 0 && <circle cx={x(pts[pts.length - 1].t)} cy={y(pts[pts.length - 1].v)} r={2.2} fill={PRICE} />}
-        {showAxis && ticks.map((t) => <text key={`l${t}`} x={x(t)} y={H + 12} fontSize={9.5} fill="#6b7591" textAnchor="middle">{hm(t)}</text>)}
+        {pts.length > 0 && <circle cx={x(pts[pts.length - 1].t)} cy={y(pts[pts.length - 1].v)} r={2.2} fill={T.price} />}
+        {showAxis && ticks.map((t) => <text key={`l${t}`} x={x(t)} y={H + 12} fontSize={9.5} fill={T.prev} textAnchor="middle">{hm(t)}</text>)}
       </svg>
     </div>
   );

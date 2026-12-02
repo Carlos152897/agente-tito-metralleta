@@ -83,6 +83,18 @@ interface Props {
   vsLabel?: string;
   footnote?: string;
   ariaLabel?: string;
+  /** Strike del Magneto: su celda de strike va pintada de amarillo relleno (vista Prueba). */
+  magneto?: number | null;
+  /** Gamma total (GEX neto) en un recuadro arriba de la columna de GEX (vista Prueba). */
+  gammaTotal?: number | null;
+  /** Interruptores de capas (Carlos, 2-dic: "cuando active los switches como POC, volumen… deben ponerse en la gráfica"). */
+  capas?: { precio?: boolean; agresor?: boolean; imanes?: boolean; poc?: boolean; inusuales?: boolean; volDelta?: boolean };
+  /** POC (precio con más volumen de las velas a la vista). */
+  poc?: number | null;
+  /** Operaciones inusuales de MarketSnack: bola sobre el precio de su minuto. */
+  dots?: { id: number; time: number; premium: number; dir: "arriba" | "abajo" | null; strike: number; type: string; size: number }[];
+  /** Strikes con volumen delta inusual (franja naranja). */
+  spikes?: { strike: number; side: "arriba" | "abajo"; contracts: number }[];
 }
 
 const nf = (v: number) => Math.round(v).toLocaleString("en-US");
@@ -156,11 +168,15 @@ export default function VisionFuturaSofiaView(p: Props) {
     return { neto1, neto0, bars, accionBy, maxBar, maxAgg, maxGex, starPos, starNeg };
   }, [p.rows, p.minutes, p.aggMinutes, p.toT, p.sessionOpen, p.fallbackBars, p.override]);
   const fA = p.fmtAgg ?? nf;
+  const cp = { precio: true, agresor: true, imanes: true, poc: false, inusuales: false, volDelta: false, ...(p.capas ?? {}) };
   const fC = p.fmtCont ?? nf;
 
   // ── Geometría ──
   const ROW = 21;
-  const HEAD = 26;
+  // Con gamma total: franja de 22 px arriba para su recuadro (Carlos, 2-dic: "el gamma total encima de la
+  // escalera de los gamma por strike").
+  const TOP = p.gammaTotal != null ? 22 : 0;
+  const HEAD = 26 + TOP;
   const FOOT = 22;
   const W = 1240;
   const X = {
@@ -190,11 +206,26 @@ export default function VisionFuturaSofiaView(p: Props) {
   const barAxis = X.midL + (X.midR - X.midL) * 0.62;
   const barMax = (X.midR - X.midL) * 0.36;
 
-  const candles = p.candles.filter((c) => c.time >= open && c.time <= close && c.time < p.toT + 60);
+  const candles = cp.precio ? p.candles.filter((c) => c.time >= open && c.time <= close && c.time < p.toT + 60) : [];
+  // Precio al minuto de cada inusual (cierre de su vela, o la anterior a ≤2 min).
+  const allC = p.candles;
+  const pxAt = (t: number): number | null => {
+    let r: CandleBar | null = null;
+    for (const b of allC) { if (b.time <= t) r = b; else break; }
+    return r && t - r.time < 120 ? r.close : null;
+  };
+  type Dot = NonNullable<Props["dots"]>[number] & { px: number };
+  const dots: Dot[] = cp.inusuales
+    ? (p.dots ?? []).filter((d) => d.time >= open && d.time <= Math.min(close, p.toT + 60))
+        .map((d) => ({ ...d, px: pxAt(d.time) }))
+        .filter((d): d is Dot => d.px != null)
+    : [];
+  const maxPrem = Math.max(1, ...dots.map((d) => d.premium));
+  const spikeBy = new Map((cp.volDelta ? p.spikes ?? [] : []).map((x) => [x.strike, x]));
   const cw = Math.max(1, ((X.midR - X.midL) / 390) * 0.7);
   const inRange = (k: number) => n > 0 && k <= p.rows[0].strike + 1e-9 && k >= p.rows[n - 1].strike - 1e-9;
 
-  const segs = (p.magnets?.history ?? []).filter((s) => inRange(s.strike) && s.start < p.toT);
+  const segs = (cp.imanes ? p.magnets?.history ?? [] : []).filter((s) => inRange(s.strike) && s.start < p.toT);
   const stepPath = (kind: "pos" | "neg") => {
     let d = "";
     let prevEnd: number | null = null;
@@ -205,8 +236,8 @@ export default function VisionFuturaSofiaView(p: Props) {
     }
     return d;
   };
-  const imanPos = p.magnets?.now.pos ?? null;
-  const imanNeg = p.magnets?.now.neg ?? null;
+  const imanPos = cp.imanes ? p.magnets?.now.pos ?? null : null;
+  const imanNeg = cp.imanes ? p.magnets?.now.neg ?? null : null;
   const ticks = [0, 60, 120, 180, 240, 300, 360].map((m) => open + m * 60 + 30 * 60).filter((t) => t <= close);
 
   const Chip = ({ x, y, txt, color }: { x: number; y: number; txt: string; color: string }) => {
@@ -223,8 +254,14 @@ export default function VisionFuturaSofiaView(p: Props) {
     <div style={{ background: "#f7f4fc", borderRadius: 12, padding: 8, overflowX: "hidden" }}>
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: 0, height: "auto", display: "block", fontFamily: "Inter, system-ui, sans-serif" }} role="img" aria-label={p.ariaLabel ?? "Escalera Prueba 2 estilo SofIA"}>
         <rect x={0} y={HEAD - 2} width={W} height={n * ROW + 4} rx={10} fill={C.panel} />
+        {p.gammaTotal != null && (
+          <g>
+            <rect x={X.gexL} y={2} width={X.gexW} height={18} rx={4} fill="#fff" stroke={p.gammaTotal < 0 ? C.gexNeg : C.gexPos} strokeWidth={1.2} />
+            <text x={X.gexL + X.gexW / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill={p.gammaTotal < 0 ? C.gexNeg : C.gexPos}>Γ total {fmtGex(p.gammaTotal)}</text>
+          </g>
+        )}
         {/* Encabezados */}
-        <g fontSize={10} fontWeight={600}>
+        <g fontSize={10} fontWeight={600} transform={`translate(0 ${TOP})`}>
           <text x={X.gexL + 6} y={16} fill={C.text}><tspan fill={C.gexNeg}>◀ GEX −</tspan> · <tspan fill={C.gexPos}>GEX + ▶</tspan></text>
           <text x={X.strikeR} y={16} textAnchor="end" fill={C.muted}>{p.esLabel} / {p.mainLabel}</text>
           <text x={barAxis - 6} y={16} textAnchor="end" fill={C.putTxt}>◀ Posicionamiento bajista (short)</text>
@@ -243,8 +280,8 @@ export default function VisionFuturaSofiaView(p: Props) {
           const star = r.strike === calc.starPos || r.strike === calc.starNeg;
           const ac = calc.accionBy.get(r.strike);
           const accion = ac?.accion ?? null, accionN = ac?.n ?? 0;
-          const n1 = calc.neto1.get(r.strike) ?? 0;
-          const n0 = calc.neto0.get(r.strike) ?? 0;
+          const n1 = cp.agresor ? calc.neto1.get(r.strike) ?? 0 : 0;
+          const n0 = cp.agresor ? calc.neto0.get(r.strike) ?? 0 : 0;
           const ventas = n1 < 0 ? -n1 : 0, compras = n1 > 0 ? n1 : 0;
           const vPrev = n0 < 0 ? -n0 : 0, cPrev = n0 > 0 ? n0 : 0;
           const arrow = (cur: number, prev: number) => (cur > prev ? "▲" : cur < prev ? "▼" : "=");
@@ -255,6 +292,9 @@ export default function VisionFuturaSofiaView(p: Props) {
           const isImanNeg = imanNeg?.strike === r.strike, isImanPos = imanPos?.strike === r.strike;
           return (
             <g key={r.strike}>
+              {spikeBy.has(r.strike) && (
+                <rect x={0} y={y} width={W} height={ROW} fill="#f97316" opacity={0.16}><title>{`Volumen delta inusual ${nf(r.strike)}: ${nf(spikeBy.get(r.strike)!.contracts)} contratos (${spikeBy.get(r.strike)!.side})`}</title></rect>
+              )}
               <line x1={4} x2={W - 4} y1={y + ROW} y2={y + ROW} stroke={C.grid} />
               {/* GEX */}
               <line x1={X.gexAxis} x2={X.gexAxis} y1={y + 2} y2={y + ROW - 2} stroke="#b9b0d6" />
@@ -263,7 +303,10 @@ export default function VisionFuturaSofiaView(p: Props) {
               )}
               {star && <rect x={X.gexL} y={y + 2} width={X.gexW} height={ROW - 4} rx={3} fill="none" stroke={r.gex > 0 ? "#e0b030" : C.gexNeg} strokeWidth={1.4} />}
               <text x={r.gex < 0 ? X.gexAxis + 4 : X.gexL + 4} y={cy} fontSize={10} fill={C.text}>{star ? "★ " : ""}{r.gex ? fmtGex(r.gex) : ""}</text>
-              {/* Strike */}
+              {/* Strike (Magneto = celda amarilla rellena) */}
+              {p.magneto != null && Math.abs(p.magneto - r.strike) < 1e-6 && (
+                <rect x={X.gexW + 10} y={y + 2} width={X.strikeR - X.gexW - 6} height={ROW - 4} rx={3} fill="#fde047"><title>{`Magneto ${nf(r.strike)}`}</title></rect>
+              )}
               <text x={X.strikeR} y={cy} textAnchor="end" fontSize={11} fill={C.text}>
                 {r.es != null ? nf(r.es) : "–"} / <tspan fontWeight={600}>{nf(r.strike)}</tspan>
               </text>
@@ -303,10 +346,27 @@ export default function VisionFuturaSofiaView(p: Props) {
         {/* Historia de imanes */}
         <path d={stepPath("neg")} fill="none" stroke={C.imanNeg} strokeWidth={1} opacity={0.75} />
         <path d={stepPath("pos")} fill="none" stroke={C.imanPos} strokeWidth={1} opacity={0.6} />
+        {/* POC */}
+        {cp.poc && p.poc != null && inRange(p.poc) && (
+          <g>
+            <line x1={X.midL} x2={nowX} y1={yOf(p.poc)} y2={yOf(p.poc)} stroke="#f97316" strokeWidth={1.4} strokeDasharray="5 3" />
+            <Chip x={X.midL + 4} y={yOf(p.poc)} txt={`POC ${nf(p.poc)}`} color="#f97316" />
+          </g>
+        )}
+        {/* Inusuales MarketSnack: verde = apuesta arriba, rojo = abajo; tamaño por prima */}
+        {dots.filter((d) => inRange(d.px)).map((d) => {
+          const rr = 3 + 5 * Math.sqrt(d.premium / maxPrem);
+          const col = d.dir === "arriba" ? C.up : d.dir === "abajo" ? C.down : "#9aa5c0";
+          return (
+            <circle key={d.id} cx={xT(d.time)} cy={yOf(d.px)} r={rr} fill={col} fillOpacity={0.75} stroke="#facc15" strokeWidth={1.2}>
+              <title>{`Inusual ${hhmm(d.time)} · ${d.type === "call" ? "CALL" : "PUT"} ${nf(d.strike)} · ${nf(d.size)} contratos · $${nf(d.premium)} · ${d.dir ?? "sin lado"}`}</title>
+            </circle>
+          );
+        })}
         {/* Ahora */}
         <line x1={nowX} x2={nowX} y1={HEAD} y2={HEAD + n * ROW} stroke="#6b6290" strokeDasharray="2 3" />
         {/* Spot */}
-        {inRange(p.spot) && (
+        {cp.precio && inRange(p.spot) && (
           <g>
             <line x1={nowX} x2={X.midR + 2} y1={yOf(p.spot)} y2={yOf(p.spot)} stroke="#4b3fb0" strokeWidth={1.2} />
             <Chip x={X.midR - 120} y={yOf(p.spot)} txt={`spot ${p.spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} color="#4b3fb0" />
