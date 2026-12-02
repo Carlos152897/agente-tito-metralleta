@@ -108,6 +108,17 @@ interface Props {
    * Si viene, manda sobre el volumen por minuto (que queda de respaldo).
    */
   barras?: Map<number, number> | null;
+  /**
+   * Contratos del día por caso con el flujo estricto (Prueba 2): largoCall / largoPut / cortoCall / cortoPut.
+   * Comparado con SofIA 13:57 (15 strikes): mismo tamaño que los suyos (corr 0.64; p. ej. 7,440 3,308 vs
+   * 2,943); el volumen completo daba 10–40× más. Si no viene, Contratos sale del volumen por minuto.
+   */
+  contratosCaso?: Map<number, Record<string, number>> | null;
+  /**
+   * Techo y Piso pintados en la celda del strike (techo verde, piso morado), igual que el Magneto, en vez de
+   * etiqueta (Prueba 2; Carlos, 2-dic: "en vez de una etiqueta de piso y techo, márcalo en el strike").
+   */
+  nivelesEnCelda?: boolean;
 }
 
 const nf = (v: number) => Math.round(v).toLocaleString("en-US");
@@ -176,7 +187,11 @@ export default function VisionFuturaSofiaView(p: Props) {
       let accion: Accion | null = null;
       if (bar > 0) accion = ag > 0 ? "Compra call" : ag < 0 ? "Venta put" : d.cA >= d.pB ? "Compra call" : "Venta put";
       else if (bar < 0) accion = ag > 0 ? "Compra put" : ag < 0 ? "Venta call" : d.pA >= d.cB ? "Compra put" : "Venta call";
-      const n = accion === "Compra call" ? d.cA : accion === "Compra put" ? d.pA : accion === "Venta call" ? d.cB : accion === "Venta put" ? d.pB : 0;
+      const caso = p.contratosCaso?.get(k);
+      const key = accion === "Compra call" ? "largoCall" : accion === "Compra put" ? "largoPut" : accion === "Venta call" ? "cortoCall" : "cortoPut";
+      const n = caso && accion
+        ? Math.abs(caso[key] ?? 0)
+        : accion === "Compra call" ? d.cA : accion === "Compra put" ? d.pA : accion === "Venta call" ? d.cB : accion === "Venta put" ? d.pB : 0;
       accionBy.set(k, { accion, n });
     }
     const maxBar = Math.max(1, ...[...bars.values()].map(Math.abs));
@@ -188,7 +203,7 @@ export default function VisionFuturaSofiaView(p: Props) {
       if (r.gex < 0 && (starNeg == null || r.gex < (p.rows.find((x) => x.strike === starNeg)?.gex ?? 0))) starNeg = r.strike;
     }
     return { neto1, neto0, bars, accionBy, maxBar, maxAgg, maxGex, starPos, starNeg };
-  }, [p.rows, p.minutes, p.aggMinutes, p.toT, p.sessionOpen, p.fallbackBars, p.override, p.barras]);
+  }, [p.rows, p.minutes, p.aggMinutes, p.toT, p.sessionOpen, p.fallbackBars, p.override, p.barras, p.contratosCaso]);
   const fA = p.fmtAgg ?? nf;
   const cp = { precio: true, agresor: true, imanes: true, poc: false, inusuales: false, volDelta: false, ...(p.capas ?? {}) };
   const fC = p.fmtCont ?? nf;
@@ -264,6 +279,36 @@ export default function VisionFuturaSofiaView(p: Props) {
   const imanNeg = cp.imanes ? p.magnets?.now.neg ?? null : null;
   const ticks = [0, 60, 120, 180, 240, 300, 360].map((m) => open + m * 60 + 30 * 60).filter((t) => t <= close);
 
+  // Etiquetas de niveles con acomodo sin choques: por prioridad (spot, imanes, GEX × lado, techo, piso, POC),
+  // cada una prueba su renglón y luego ±17, ±34… px hasta no tocar a ninguna ya puesta.
+  const chipsLayout = () => {
+    type Ch = { key: string; x: number; w: number; y0: number; y: number; txt: string; color: string; dashed?: boolean };
+    const want: Omit<Ch, "y" | "w">[] = [];
+    const add = (key: string, x: number, lvl: number, txt: string, color: string, dashed?: boolean) => { if (inRange(lvl)) want.push({ key, x, y0: yOf(lvl), txt, color, dashed }); };
+    if (cp.precio) add("spot", X.midR - 120, p.spot, `spot ${p.spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, "#4b3fb0");
+    if (imanPos) add("imp", X.midR - 150, imanPos.strike, `Imán + ${nf(imanPos.strike)} · fuerza ${nf(imanPos.fuerza)}`, C.imanPos);
+    if (imanNeg) add("imn", nowX + 6, imanNeg.strike, `Imán − ${nf(imanNeg.strike)} · fuerza ${nf(imanNeg.fuerza)}`, C.venta);
+    if (gexPos) add("gxp", X.midR - 200, gexPos.strike, `GEX × lado + ${nf(gexPos.strike)} · ${nf(gexPos.fuerza)}M · compras ${nf(gexPos.lado ?? 0)}`, GEXL, true);
+    if (gexNeg) add("gxn", X.midR - 200, gexNeg.strike, `GEX × lado − ${nf(gexNeg.strike)} · ${nf(gexNeg.fuerza)}M · ventas ${nf(Math.abs(gexNeg.lado ?? 0))}`, GEXL, true);
+    if (p.techo && !p.nivelesEnCelda) add("tch", nowX + 6, p.techo.strike, `Techo ${nf(p.techo.strike)} · ${nf(p.techo.score)}`, C.techo);
+    if (p.piso && !p.nivelesEnCelda) add("pis", nowX + 6, p.piso.strike, `Piso ${nf(p.piso.strike)} · ${nf(p.piso.score)}`, C.piso);
+    if (cp.poc && p.poc != null) add("poc", X.midL + 4, p.poc, `POC ${nf(p.poc)}`, "#f97316");
+    const placed: Ch[] = [];
+    const top = HEAD + 8, bot = HEAD + n * ROW - 8;
+    const hits = (a: { x: number; w: number; y: number }) => placed.some((b) => a.x < b.x + b.w + 3 && b.x < a.x + a.w + 3 && Math.abs(a.y - b.y) < 17);
+    for (const c of want) {
+      const w = c.txt.length * (c.dashed ? 5.4 : 5.6) + 14;
+      const x = Math.min(c.x, X.midR + 2 - w);
+      let y = c.y0;
+      for (let step = 0; step < 40; step++) {
+        const off = step === 0 ? 0 : (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 17;
+        const cand = Math.min(bot, Math.max(top, c.y0 + off));
+        if (!hits({ x, w, y: cand })) { y = cand; break; }
+      }
+      placed.push({ ...c, x, w, y });
+    }
+    return placed;
+  };
   const ChipD = ({ x, y, txt }: { x: number; y: number; txt: string }) => {
     const w = txt.length * 5.4 + 14;
     return (
@@ -339,10 +384,19 @@ export default function VisionFuturaSofiaView(p: Props) {
               {(gexPos?.strike === r.strike || gexNeg?.strike === r.strike) && (
                 <text x={X.gexW + 2} y={cy} fontSize={11} fontWeight={700} fill={GEXL}>◆<title>{`Imán GEX × lado ${gexPos?.strike === r.strike ? "+" : "−"} ${nf(r.strike)}`}</title></text>
               )}
-              {/* Strike (Magneto = celda amarilla rellena) */}
-              {p.magneto != null && Math.abs(p.magneto - r.strike) < 1e-6 && (
-                <rect x={X.gexW + 10} y={y + 2} width={X.strikeR - X.gexW - 6} height={ROW - 4} rx={3} fill="#fde047"><title>{`Magneto ${nf(r.strike)}`}</title></rect>
-              )}
+              {/* Strike: Magneto = celda amarilla; con nivelesEnCelda, Techo = verde y Piso = morado. Si caen dos en
+                  el mismo strike, la celda se parte en partes iguales. */}
+              {(() => {
+                const fills: { c: string; t: string }[] = [];
+                const eq = (v: number | null | undefined) => v != null && Math.abs(v - r.strike) < 1e-6;
+                if (eq(p.magneto)) fills.push({ c: "#fde047", t: `Magneto ${nf(r.strike)}` });
+                if (p.nivelesEnCelda && eq(p.techo?.strike)) fills.push({ c: "#86efac", t: `Techo ${nf(r.strike)} · ${nf(p.techo!.score)}` });
+                if (p.nivelesEnCelda && eq(p.piso?.strike)) fills.push({ c: "#c4b5fd", t: `Piso ${nf(r.strike)} · ${nf(p.piso!.score)}` });
+                const x0 = X.gexW + 10, w = X.strikeR - X.gexW - 6;
+                return fills.map((f, fi) => (
+                  <rect key={f.t} x={x0 + (w / fills.length) * fi} y={y + 2} width={w / fills.length} height={ROW - 4} rx={3} fill={f.c}><title>{f.t}</title></rect>
+                ));
+              })()}
               <text x={X.strikeR} y={cy} textAnchor="end" fontSize={11} fill={C.text}>
                 {r.es != null ? nf(r.es) : "–"} / <tspan fontWeight={600}>{nf(r.strike)}</tspan>
               </text>
@@ -382,12 +436,9 @@ export default function VisionFuturaSofiaView(p: Props) {
         {/* Historia de imanes */}
         <path d={stepPath("neg")} fill="none" stroke={C.imanNeg} strokeWidth={1} opacity={0.75} />
         <path d={stepPath("pos")} fill="none" stroke={C.imanPos} strokeWidth={1} opacity={0.6} />
-        {/* POC */}
+        {/* POC (la etiqueta va con las demás, sin encimarse) */}
         {cp.poc && p.poc != null && inRange(p.poc) && (
-          <g>
-            <line x1={X.midL} x2={nowX} y1={yOf(p.poc)} y2={yOf(p.poc)} stroke="#f97316" strokeWidth={1.4} strokeDasharray="5 3" />
-            <Chip x={X.midL + 4} y={yOf(p.poc)} txt={`POC ${nf(p.poc)}`} color="#f97316" />
-          </g>
+          <line x1={X.midL} x2={nowX} y1={yOf(p.poc)} y2={yOf(p.poc)} stroke="#f97316" strokeWidth={1.4} strokeDasharray="5 3" />
         )}
         {/* Inusuales MarketSnack: verde = apuesta arriba, rojo = abajo; tamaño por prima */}
         {dots.filter((d) => inRange(d.px)).map((d) => {
@@ -401,37 +452,20 @@ export default function VisionFuturaSofiaView(p: Props) {
         })}
         {/* Ahora */}
         <line x1={nowX} x2={nowX} y1={HEAD} y2={HEAD + n * ROW} stroke="#6b6290" strokeDasharray="2 3" />
-        {/* Spot */}
-        {cp.precio && inRange(p.spot) && (
-          <g>
-            <line x1={nowX} x2={X.midR + 2} y1={yOf(p.spot)} y2={yOf(p.spot)} stroke="#4b3fb0" strokeWidth={1.2} />
-            <Chip x={X.midR - 120} y={yOf(p.spot)} txt={`spot ${p.spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} color="#4b3fb0" />
+        {/* Líneas de spot, Imán + y GEX × lado */}
+        {cp.precio && inRange(p.spot) && <line x1={nowX} x2={X.midR + 2} y1={yOf(p.spot)} y2={yOf(p.spot)} stroke="#4b3fb0" strokeWidth={1.2} />}
+        {imanPos && inRange(imanPos.strike) && <line x1={nowX} x2={X.midR} y1={yOf(imanPos.strike)} y2={yOf(imanPos.strike)} stroke={C.imanPos} strokeWidth={1.2} />}
+        {gexPos && inRange(gexPos.strike) && <line x1={nowX} x2={X.midR} y1={yOf(gexPos.strike)} y2={yOf(gexPos.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />}
+        {gexNeg && inRange(gexNeg.strike) && <line x1={nowX} x2={X.midR} y1={yOf(gexNeg.strike)} y2={yOf(gexNeg.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />}
+        {/* Etiquetas: se acomodan para no encimarse (Carlos, 2-dic: "no quiero que se sobrepongan… ahora no veo
+            el imán positivo ni el spot"). Si una se mueve de su nivel, una rayita la une a su strike. */}
+        {chipsLayout().map((c) => (
+          <g key={c.key}>
+            {Math.abs(c.y - c.y0) > 1 && <line x1={c.x + 4} x2={c.x + 4} y1={c.y0} y2={c.y} stroke={c.color} strokeWidth={1} opacity={0.7} />}
+            <rect x={c.x} y={c.y - 8} width={c.w} height={16} rx={8} fill={c.dashed ? "#f5f0ff" : "#fff"} stroke={c.color} strokeWidth={1.2} strokeDasharray={c.dashed ? "3 2" : undefined} />
+            <text x={c.x + c.w / 2} y={c.y + 3.5} textAnchor="middle" fontSize={10} fontWeight={c.dashed ? 700 : 600} fill={c.color}>{c.txt}</text>
           </g>
-        )}
-        {/* Imanes, piso y techo de ahora */}
-        {imanNeg && inRange(imanNeg.strike) && <Chip x={nowX + 6} y={yOf(imanNeg.strike)} txt={`Imán − ${nf(imanNeg.strike)} · fuerza ${nf(imanNeg.fuerza)}`} color={C.venta} />}
-        {imanPos && inRange(imanPos.strike) && (
-          <g>
-            <line x1={nowX} x2={X.midR} y1={yOf(imanPos.strike)} y2={yOf(imanPos.strike)} stroke={C.imanPos} strokeWidth={1.2} />
-            <Chip x={X.midR - 150} y={yOf(imanPos.strike)} txt={`Imán + ${nf(imanPos.strike)} · fuerza ${nf(imanPos.fuerza)}`} color={C.imanPos} />
-          </g>
-        )}
-        {p.techo && inRange(p.techo.strike) && <Chip x={nowX + 6} y={yOf(p.techo.strike) - (imanNeg?.strike === p.techo.strike ? 16 : 0)} txt={`Techo ${nf(p.techo.strike)} · ${nf(p.techo.score)}`} color={C.techo} />}
-        {p.piso && inRange(p.piso.strike) && <Chip x={nowX + 6} y={yOf(p.piso.strike) + (imanPos?.strike === p.piso.strike ? 16 : 0)} txt={`Piso ${nf(p.piso.strike)} · ${nf(p.piso.score)}`} color={C.piso} />}
-
-        {/* Imán GEX × lado (aparte de los imanes por defecto) */}
-        {gexPos && inRange(gexPos.strike) && (
-          <g>
-            <line x1={nowX} x2={X.midR} y1={yOf(gexPos.strike)} y2={yOf(gexPos.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />
-            <ChipD x={X.midR - 200} y={yOf(gexPos.strike) + (imanPos?.strike === gexPos.strike ? 16 : 0)} txt={`GEX × lado + ${nf(gexPos.strike)} · ${nf(gexPos.fuerza)}M · compras ${nf(gexPos.lado ?? 0)}`} />
-          </g>
-        )}
-        {gexNeg && inRange(gexNeg.strike) && (
-          <g>
-            <line x1={nowX} x2={X.midR} y1={yOf(gexNeg.strike)} y2={yOf(gexNeg.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />
-            <ChipD x={X.midR - 200} y={yOf(gexNeg.strike) + (imanNeg?.strike === gexNeg.strike ? 16 : 0)} txt={`GEX × lado − ${nf(gexNeg.strike)} · ${nf(gexNeg.fuerza)}M · ventas ${nf(Math.abs(gexNeg.lado ?? 0))}`} />
-          </g>
-        )}
+        ))}
         {/* Eje de tiempo */}
         {ticks.map((t) => <text key={t} x={xT(t)} y={H - 6} textAnchor="middle" fontSize={10} fill={C.muted}>{hhmm(t)}</text>)}
         <text x={nowX} y={H - 6} textAnchor="middle" fontSize={10} fontWeight={700} fill={C.text}>ahora {hhmmss(p.toT)}</text>

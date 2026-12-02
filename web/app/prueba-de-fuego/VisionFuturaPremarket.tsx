@@ -32,9 +32,12 @@ interface Props {
   marketOpen: boolean;
   /** Etiqueta del futuro (/ES, /NQ) para las conversiones. */
   futLabel: string | null;
+  /** Solo los cuatro números del rango (Prueba 2): sin gráfica de la noche, barra, lecturas, escenarios,
+   *  posiciones importantes ni historial. */
+  soloRango?: boolean;
 }
 
-export default function VisionFuturaPremarket({ inst, livePrice, marketOpen, futLabel }: Props) {
+export default function VisionFuturaPremarket({ inst, livePrice, marketOpen, futLabel, soloRango }: Props) {
   const [data, setData] = useState<PremarketPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -119,6 +122,7 @@ export default function VisionFuturaPremarket({ inst, livePrice, marketOpen, fut
                 />
               </div>
 
+              {!soloRango && <>
               <VisionFuturaPremarketChart inst={inst} futLabel={futLabel} />
 
               <RangeBar r={r} price={price} fmt={fmt} fut={fut} inSession={inSession && marketOpen} />
@@ -161,6 +165,7 @@ export default function VisionFuturaPremarket({ inst, livePrice, marketOpen, fut
                 Piso/techo = paredes de puts/calls del vencimiento {r.expiration} (GEX recalculado con el precio de pre-mercado) entre 0.3σ y 1.6σ del precio; si no hay, ±1σ.
                 El pronóstico que se califica es la última lectura antes de las 9:30; al cierre se compara con el máximo y mínimo real (cierres de 5 min).
               </div>
+              </>}
             </>
           )}
         </>
