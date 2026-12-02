@@ -1829,7 +1829,7 @@ export default function VisionFuturaTab() {
             magneto={ladder === "prueba" || ladder === "prueba2" ? magnetoStrike(view.keyLevels, view.rows.map((r) => r.spx)) : null}
             gammaTotal={ladder === "prueba" || ladder === "prueba2" ? view.netGex ?? null : null}
             gexLado={ladder === "prueba2" && layers.iman_gex ? gexMagnets : null}
-            nivelesEnCelda={ladder === "prueba2"}
+            nivelesEnCelda={ladder === "prueba2" || ladder === "prueba"}
             // Prueba 2 (Carlos, 2-dic 13:57: "tenemos que mejorar los posicionamientos… 7,385, 7,380, 7,375,
             // 7,370 y 7,430 SofIA los tiene morados"): barras = flujo estricto de /prueba2 (contratos netos del
             // día). Contra SofIA 13:56 (15 strikes): estricto 10/15 vs volumen completo 7/15. Respaldo: volumen.
@@ -1862,7 +1862,6 @@ export default function VisionFuturaTab() {
               replayDate={tick && replay ? replay.date : null}
               untilSec={tick ? cursorSec : vol ? vol.asOfT : null}
               hideTech
-              claro
               compacto
             />
           )}

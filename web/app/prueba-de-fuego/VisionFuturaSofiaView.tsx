@@ -15,26 +15,31 @@ import type { StrikeMinute } from "@/lib/visionFuturaVolumeDelta";
 import type { FlowMagnets, FlowMagnetSegment } from "@/lib/visionFuturaFlowMagnets";
 import type { CandleBar } from "./VisionFuturaChart";
 
+// Paleta OSCURA de Visionary Trades (Carlos, 2-dic: eligió "Oscuro" tras ver claro vs oscuro).
 const C = {
-  panel: "#efeaf8",
-  grid: "rgba(120,100,170,0.10)",
-  text: "#2b2540",
-  muted: "#7a7194",
-  short: "#c8b6f0",
-  long: "#8fdcbc",
-  gexPos: "#3bb273",
-  gexNeg: "#e05656",
-  compra: "#3b6fe0",
-  venta: "#e04848",
-  imanNeg: "#f08a5d",
-  imanPos: "#3b82f6",
-  piso: "#8b7fd1",
-  techo: "#e0a030",
-  up: "#16a34a",
-  down: "#dc2626",
-  callTxt: "#1f9d5c",
-  putTxt: "#8a3fd1",
+  panel: "#0f1522",
+  grid: "#1c2538",
+  text: "#e5e9f2",
+  muted: "#9aa5c0",
+  short: "rgba(167,139,250,0.72)",
+  long: "rgba(18,183,106,0.72)",
+  gexPos: "#12b76a",
+  gexNeg: "#f97066",
+  compra: "#2f6bff",
+  venta: "#f97066",
+  imanNeg: "#f97066",
+  imanPos: "#7aa2ff",
+  piso: "#a78bfa",
+  techo: "#fdb022",
+  up: "#22c55e",
+  down: "#ef4444",
+  callTxt: "#12b76a",
+  putTxt: "#a78bfa",
 };
+/** Fondos de etiquetas y texto sobre celdas pintadas (Magneto/Techo/Piso). */
+const CHIP_BG = "#131a2b";
+const CHIP_BG_GEX = "#1a1530";
+const ON_FILL = "#0b0f19";
 
 export type Accion = "Compra call" | "Compra put" | "Venta call" | "Venta put";
 
@@ -51,7 +56,7 @@ export interface SofiaStrikeData {
   netoPrev: number;
 }
 /** Color del Imán GEX × lado en esta vista (distinto a los imanes por defecto). */
-const GEXL = "#7c3aed";
+const GEXL = "#c4b5fd";
 const ACCION_COLOR: Record<Accion, string> = {
   "Compra call": C.callTxt, "Venta put": C.callTxt, "Compra put": C.putTxt, "Venta call": C.putTxt,
 };
@@ -285,7 +290,7 @@ export default function VisionFuturaSofiaView(p: Props) {
     type Ch = { key: string; x: number; w: number; y0: number; y: number; txt: string; color: string; dashed?: boolean };
     const want: Omit<Ch, "y" | "w">[] = [];
     const add = (key: string, x: number, lvl: number, txt: string, color: string, dashed?: boolean) => { if (inRange(lvl)) want.push({ key, x, y0: yOf(lvl), txt, color, dashed }); };
-    if (cp.precio) add("spot", X.midR - 120, p.spot, `spot ${p.spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, "#4b3fb0");
+    if (cp.precio) add("spot", X.midR - 120, p.spot, `spot ${p.spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, "#2dd4bf");
     if (imanPos) add("imp", X.midR - 150, imanPos.strike, `Imán + ${nf(imanPos.strike)} · fuerza ${nf(imanPos.fuerza)}`, C.imanPos);
     if (imanNeg) add("imn", nowX + 6, imanNeg.strike, `Imán − ${nf(imanNeg.strike)} · fuerza ${nf(imanNeg.fuerza)}`, C.venta);
     if (gexPos) add("gxp", X.midR - 200, gexPos.strike, `GEX × lado + ${nf(gexPos.strike)} · ${nf(gexPos.fuerza)}M · compras ${nf(gexPos.lado ?? 0)}`, GEXL, true);
@@ -313,7 +318,7 @@ export default function VisionFuturaSofiaView(p: Props) {
     const w = txt.length * 5.4 + 14;
     return (
       <g>
-        <rect x={x} y={y - 8} width={w} height={16} rx={8} fill="#f5f0ff" stroke={GEXL} strokeWidth={1.2} strokeDasharray="3 2" />
+        <rect x={x} y={y - 8} width={w} height={16} rx={8} fill={CHIP_BG_GEX} stroke={GEXL} strokeWidth={1.2} strokeDasharray="3 2" />
         <text x={x + w / 2} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={GEXL}>{txt}</text>
       </g>
     );
@@ -322,19 +327,19 @@ export default function VisionFuturaSofiaView(p: Props) {
     const w = txt.length * 5.6 + 14;
     return (
       <g>
-        <rect x={x} y={y - 8} width={w} height={16} rx={8} fill="#fff" stroke={color} strokeWidth={1.2} />
+        <rect x={x} y={y - 8} width={w} height={16} rx={8} fill={CHIP_BG} stroke={color} strokeWidth={1.2} />
         <text x={x + w / 2} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={600} fill={color}>{txt}</text>
       </g>
     );
   };
 
   return (
-    <div style={{ background: "#f7f4fc", borderRadius: 12, padding: 8, overflowX: "hidden" }}>
+    <div style={{ background: "#0b1020", border: "1px solid #1c2538", borderRadius: 12, padding: 8, overflowX: "hidden" }}>
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: 0, height: "auto", display: "block", fontFamily: "Inter, system-ui, sans-serif" }} role="img" aria-label={p.ariaLabel ?? "Escalera Prueba 2 estilo SofIA"}>
         <rect x={0} y={HEAD - 2} width={W} height={n * ROW + 4} rx={10} fill={C.panel} />
         {p.gammaTotal != null && (
           <g>
-            <rect x={X.gexL} y={2} width={X.gexW} height={18} rx={4} fill="#fff" stroke={p.gammaTotal < 0 ? C.gexNeg : C.gexPos} strokeWidth={1.2} />
+            <rect x={X.gexL} y={2} width={X.gexW} height={18} rx={4} fill={CHIP_BG} stroke={p.gammaTotal < 0 ? C.gexNeg : C.gexPos} strokeWidth={1.2} />
             <text x={X.gexL + X.gexW / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill={p.gammaTotal < 0 ? C.gexNeg : C.gexPos}>Γ total {fmtGex(p.gammaTotal)}</text>
           </g>
         )}
@@ -363,7 +368,7 @@ export default function VisionFuturaSofiaView(p: Props) {
           const ventas = n1 < 0 ? -n1 : 0, compras = n1 > 0 ? n1 : 0;
           const vPrev = n0 < 0 ? -n0 : 0, cPrev = n0 > 0 ? n0 : 0;
           const arrow = (cur: number, prev: number) => (cur > prev ? "▲" : cur < prev ? "▼" : "=");
-          const arrowColor = (cur: number, prev: number, up: string) => (cur > prev ? up : cur < prev ? "#6b7280" : C.muted);
+          const arrowColor = (cur: number, prev: number, up: string) => (cur > prev ? up : cur < prev ? "#6b7591" : C.muted);
           const bar = calc.bars.get(r.strike) ?? 0;
           const bw = (Math.abs(bar) / calc.maxBar) * barMax;
           const aggW = (Math.abs(n1) / calc.maxAgg) * 30;
@@ -375,7 +380,7 @@ export default function VisionFuturaSofiaView(p: Props) {
               )}
               <line x1={4} x2={W - 4} y1={y + ROW} y2={y + ROW} stroke={C.grid} />
               {/* GEX */}
-              <line x1={X.gexAxis} x2={X.gexAxis} y1={y + 2} y2={y + ROW - 2} stroke="#b9b0d6" />
+              <line x1={X.gexAxis} x2={X.gexAxis} y1={y + 2} y2={y + ROW - 2} stroke="#2a3550" />
               {r.gex !== 0 && (
                 <rect x={r.gex < 0 ? X.gexAxis - Math.min(gw, X.gexAxis - 8) : X.gexAxis} y={y + 5} width={r.gex < 0 ? Math.min(gw, X.gexAxis - 8) : gw} height={ROW - 10} rx={1.5} fill={r.gex < 0 ? C.gexNeg : C.gexPos} opacity={0.85} />
               )}
@@ -390,14 +395,16 @@ export default function VisionFuturaSofiaView(p: Props) {
                 const fills: { c: string; t: string }[] = [];
                 const eq = (v: number | null | undefined) => v != null && Math.abs(v - r.strike) < 1e-6;
                 if (eq(p.magneto)) fills.push({ c: "#fde047", t: `Magneto ${nf(r.strike)}` });
-                if (p.nivelesEnCelda && eq(p.techo?.strike)) fills.push({ c: "#86efac", t: `Techo ${nf(r.strike)} · ${nf(p.techo!.score)}` });
-                if (p.nivelesEnCelda && eq(p.piso?.strike)) fills.push({ c: "#c4b5fd", t: `Piso ${nf(r.strike)} · ${nf(p.piso!.score)}` });
+                if (p.nivelesEnCelda && eq(p.techo?.strike)) fills.push({ c: "#12b76a", t: `Techo ${nf(r.strike)} · ${nf(p.techo!.score)}` });
+                if (p.nivelesEnCelda && eq(p.piso?.strike)) fills.push({ c: "#a78bfa", t: `Piso ${nf(r.strike)} · ${nf(p.piso!.score)}` });
                 const x0 = X.gexW + 10, w = X.strikeR - X.gexW - 6;
                 return fills.map((f, fi) => (
                   <rect key={f.t} x={x0 + (w / fills.length) * fi} y={y + 2} width={w / fills.length} height={ROW - 4} rx={3} fill={f.c}><title>{f.t}</title></rect>
                 ));
               })()}
-              <text x={X.strikeR} y={cy} textAnchor="end" fontSize={11} fill={C.text}>
+              <text x={X.strikeR} y={cy} textAnchor="end" fontSize={11} fill={
+                (p.magneto != null && Math.abs(p.magneto - r.strike) < 1e-6) || (p.nivelesEnCelda && (p.techo?.strike === r.strike || p.piso?.strike === r.strike)) ? ON_FILL : C.text
+              }>
                 {r.es != null ? nf(r.es) : "–"} / <tspan fontWeight={600}>{nf(r.strike)}</tspan>
               </text>
               {/* Posicionamiento */}
@@ -409,7 +416,7 @@ export default function VisionFuturaSofiaView(p: Props) {
               {isImanNeg && <rect x={X.ventasR - 34} y={y + 3} width={36} height={ROW - 6} rx={4} fill={C.venta} />}
               <text x={X.ventasR} y={cy} textAnchor="end" fontSize={10.5} fontWeight={600} fill={isImanNeg ? "#fff" : C.text}>{fA(ventas)}</text>
               {/* vs 1 min */}
-              <line x1={X.vsC} x2={X.vsC} y1={y + 2} y2={y + ROW - 2} stroke="#b9b0d6" />
+              <line x1={X.vsC} x2={X.vsC} y1={y + 2} y2={y + ROW - 2} stroke="#2a3550" />
               {n1 !== 0 && <rect x={n1 < 0 ? X.vsC - aggW : X.vsC} y={y + 5} width={Math.max(2, aggW)} height={ROW - 10} rx={2} fill={n1 < 0 ? C.venta : C.compra} opacity={0.85} />}
               {/* Compras */}
               {isImanPos && <rect x={X.comprasR - 34} y={y + 3} width={36} height={ROW - 6} rx={4} fill={C.compra} />}
@@ -451,9 +458,9 @@ export default function VisionFuturaSofiaView(p: Props) {
           );
         })}
         {/* Ahora */}
-        <line x1={nowX} x2={nowX} y1={HEAD} y2={HEAD + n * ROW} stroke="#6b6290" strokeDasharray="2 3" />
+        <line x1={nowX} x2={nowX} y1={HEAD} y2={HEAD + n * ROW} stroke="#4a5574" strokeDasharray="2 3" />
         {/* Líneas de spot, Imán + y GEX × lado */}
-        {cp.precio && inRange(p.spot) && <line x1={nowX} x2={X.midR + 2} y1={yOf(p.spot)} y2={yOf(p.spot)} stroke="#4b3fb0" strokeWidth={1.2} />}
+        {cp.precio && inRange(p.spot) && <line x1={nowX} x2={X.midR + 2} y1={yOf(p.spot)} y2={yOf(p.spot)} stroke="#2dd4bf" strokeWidth={1.2} />}
         {imanPos && inRange(imanPos.strike) && <line x1={nowX} x2={X.midR} y1={yOf(imanPos.strike)} y2={yOf(imanPos.strike)} stroke={C.imanPos} strokeWidth={1.2} />}
         {gexPos && inRange(gexPos.strike) && <line x1={nowX} x2={X.midR} y1={yOf(gexPos.strike)} y2={yOf(gexPos.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />}
         {gexNeg && inRange(gexNeg.strike) && <line x1={nowX} x2={X.midR} y1={yOf(gexNeg.strike)} y2={yOf(gexNeg.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />}
@@ -462,7 +469,7 @@ export default function VisionFuturaSofiaView(p: Props) {
         {chipsLayout().map((c) => (
           <g key={c.key}>
             {Math.abs(c.y - c.y0) > 1 && <line x1={c.x + 4} x2={c.x + 4} y1={c.y0} y2={c.y} stroke={c.color} strokeWidth={1} opacity={0.7} />}
-            <rect x={c.x} y={c.y - 8} width={c.w} height={16} rx={8} fill={c.dashed ? "#f5f0ff" : "#fff"} stroke={c.color} strokeWidth={1.2} strokeDasharray={c.dashed ? "3 2" : undefined} />
+            <rect x={c.x} y={c.y - 8} width={c.w} height={16} rx={8} fill={c.dashed ? CHIP_BG_GEX : CHIP_BG} stroke={c.color} strokeWidth={1.2} strokeDasharray={c.dashed ? "3 2" : undefined} />
             <text x={c.x + c.w / 2} y={c.y + 3.5} textAnchor="middle" fontSize={10} fontWeight={c.dashed ? 700 : 600} fill={c.color}>{c.txt}</text>
           </g>
         ))}
