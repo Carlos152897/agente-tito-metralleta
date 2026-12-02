@@ -594,6 +594,33 @@ export function fmtPrueba(v: number, unit: PruebaUnit = "delta"): string {
   return `${sg}$${s}`;
 }
 
+/**
+ * RESPALDO de las barras (1-dic): contratos netos del día por strike (compras − ventas al ask/bid)
+ * cuando el flujo trade por trade no tiene nada. Sin desglose por caso → no inventa pisos, techos ni imanes.
+ */
+export function backupPositions(rows: { strike: number; delta: number }[]): StrikePos[] {
+  return rows.filter((r) => Number.isFinite(r.delta) && r.delta !== 0)
+    .map((r) => ({ strike: r.strike, net: r.delta, buckets: emptyBuckets(), trades: 0, openShare: 0, closes: 0 }));
+}
+
+/** Respuesta nueva vs la que ya está en pantalla (en vivo): un día con trades nunca se cambia por uno vacío. */
+export function keepPrevious(prev: Pick<PruebaResponse, "inst" | "date" | "tradesTotal"> | null, next: Pick<PruebaResponse, "inst" | "date" | "tradesTotal">): boolean {
+  return !!prev && prev.inst === next.inst && prev.date === next.date && prev.tradesTotal > 0 && next.tradesTotal === 0;
+}
+
+/** Contratos al ask − al bid por strike en (hasta − ventana, hasta]; los trades al mid no cuentan. */
+export function netContractsBy(trades: PruebaTrade[], to: number, windowMs: number): [number, number][] {
+  const by = new Map<number, number>();
+  for (const t of trades) {
+    if (t.t <= to - windowMs || t.t > to) continue;
+    const side = aggressorSide(t.price, t.bid, t.ask);
+    if (side) by.set(t.strike, (by.get(t.strike) ?? 0) + (side === "compra" ? t.size : -t.size));
+  }
+  return [...by];
+}
+
+export const hasAggressor = (agg: PruebaAgg[]) => agg.some((a) => a.buy > 0 || a.sell > 0);
+
 export interface PruebaResponse {
   inst: string;
   date: string;
@@ -611,6 +638,10 @@ export interface PruebaResponse {
   prevBySubagent: Record<StructureKind, number>;
   structures: Record<StructureKind, number>;
   agg: PruebaAgg[];
+  /** Hora (ms) hasta la que llega la ventana del agresor; < asOf = se conserva la última con datos. */
+  aggAsOf?: number;
+  /** [strike, contratos comprados − vendidos] de los últimos 5 min: respaldo del lado del Imán GEX × lado. */
+  sides5m?: [number, number][];
   /** Ventana actual [desde, hasta] y anterior (ms). */
   bounds: { cur: [number, number]; prev: [number, number] };
   coveredFrom: number;

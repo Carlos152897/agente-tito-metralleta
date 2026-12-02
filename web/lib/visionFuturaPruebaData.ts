@@ -35,6 +35,12 @@ export const PRUEBA_DATA_TUNING = {
   /** Tope de páginas por pedido de la cola (50 trades c/u). */
   maxTailPages: 60,
   saveEveryMs: 60_000,
+  /** Tope por consulta a MarketSnack: una colgada dejaba el relleno parado para siempre (1-dic). */
+  fetchTimeoutMs: 12_000,
+  /** Lo más que la pantalla espera a la cola; si tarda más, sigue en segundo plano y se devuelve lo que haya. */
+  tailWaitMs: 8_000,
+  /** Con la cookie rechazada, cada cuánto se vuelve a intentar el relleno. */
+  cookieRetryMs: 30_000,
 };
 
 export class PruebaCookieError extends Error {
@@ -68,6 +74,9 @@ interface Live {
   sorted: boolean;
   savedAt: number;
   filling: Promise<void> | null;
+  /** Cola en vivo en curso (una sola a la vez aunque haya varias pantallas pidiendo). */
+  tailing: Promise<void> | null;
+  cookieAt: number;
   /** Versión: sube cada vez que entran trades (para el caché de cálculos de la ruta). */
   version: number;
   lastError: string | null;
@@ -125,16 +134,26 @@ async function fetchPage(inst: string, extra: Record<string, string>, token: str
   p.append("filter[symbol][]", inst);
   if (token) p.set("next_page_token", token);
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`${BASE_URL}/api/flow_feed?${p}`, {
-      headers: { Accept: "application/json", Cookie: cookie }, cache: "no-store", redirect: "manual",
-    });
+    let res: Response;
+    let body = "";
+    try {
+      res = await fetch(`${BASE_URL}/api/flow_feed?${p}`, {
+        headers: { Accept: "application/json", Cookie: cookie }, cache: "no-store", redirect: "manual",
+        signal: AbortSignal.timeout(PRUEBA_DATA_TUNING.fetchTimeoutMs),
+      });
+      if (res.ok) body = await res.text();
+    } catch {
+      // Red caída o consulta colgada: se reintenta en vez de esperar para siempre.
+      if (attempt < 2) { await new Promise((r) => setTimeout(r, 1000 * (attempt + 1))); continue; }
+      throw new Error("MarketSnack no respondió a tiempo");
+    }
     if (res.status === 401 || res.status === 403 || (res.status >= 300 && res.status < 400)) throw new PruebaCookieError();
     if ((res.status === 429 || res.status >= 500) && attempt < 4) {
       await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
       continue;
     }
     if (!res.ok) throw new Error(`MarketSnack respondió ${res.status}`);
-    const j = (await res.json()) as { list?: RawFlow[]; meta?: { next_page_token?: string } };
+    const j = JSON.parse(body) as { list?: RawFlow[]; meta?: { next_page_token?: string } };
     return { list: j.list ?? [], next: j.meta?.next_page_token ?? null };
   }
 }
@@ -203,7 +222,7 @@ function liveFor(inst: string, date: string, now: number, exp = date): Live {
   let l = lives.get(key);
   if (l) return l;
   const store = loadFromDisk(inst, date, exp) ?? newStore(inst, date, now, exp);
-  l = { store, ids: new Set(store.trades.map((t) => t.id)), sorted: true, savedAt: 0, filling: null, version: 1, lastError: null, cookieExpired: false };
+  l = { store, ids: new Set(store.trades.map((t) => t.id)), sorted: true, savedAt: 0, filling: null, tailing: null, cookieAt: 0, version: 1, lastError: null, cookieExpired: false };
   // Solo un día en memoria por instrumento.
   for (const k of [...lives.keys()]) if (k.startsWith(`${inst}|`)) lives.delete(k);
   lives.set(key, l);
@@ -239,17 +258,47 @@ function startFill(l: Live) {
       try {
         addTrades(l, await fetchRange(l.store.inst, s.from, s.to, 10_000, expFilter(l.store), dteOf(l.store.date, l.store.exp ?? l.store.date)));
         s.done = true;
+        l.cookieExpired = false;
+        l.lastError = null;
         sortTrades(l);
         save(l);
       } catch (e) {
         l.lastError = e instanceof Error ? e.message : String(e);
-        if (e instanceof PruebaCookieError) { l.cookieExpired = true; return; }
+        if (e instanceof PruebaCookieError) { l.cookieExpired = true; l.cookieAt = Date.now(); return; }
       }
     }
   };
   l.filling = Promise.all(Array.from({ length: PRUEBA_DATA_TUNING.concurrency }, worker))
     .then(() => undefined)
     .finally(() => { l.filling = null; });
+}
+
+/** Cola en vivo: baja lo nuevo y avanza `tailTo` solo si la bajada salió bien. */
+async function pullTail(l: Live, asOf: number, now: number): Promise<void> {
+  const s = l.store;
+  try {
+    // Desde el ÚLTIMO TRADE recibido (no desde el reloj) con traslape: MarketSnack publica los trades
+    // con retraso (24-nov: >1 min). Pidiendo "desde tailTo − 3 s" cada consulta llegaba vacía, tailTo
+    // avanzaba igual y desde las 10:39 no entró nada — "no se ven los agresores". Los repetidos se
+    // descartan por id.
+    let lastT = s.tailStart;
+    for (const t of s.trades) if (t.t > lastT) lastT = t.t;
+    const from = Math.max(s.tailStart, Math.min(s.tailTo, lastT) - PRUEBA_DATA_TUNING.tailOverlapMs);
+    const list = await fetchRange(s.inst, from, null, PRUEBA_DATA_TUNING.maxTailPages, expFilter(s), dteOf(s.date, s.exp ?? s.date));
+    addTrades(l, list);
+    // Tope de páginas (servidor reiniciado a media sesión): el hueco queda como tramo pendiente.
+    if (list.capped) {
+      const oldest = list.reduce((m, t) => Math.min(m, t.t), asOf);
+      s.segments.push({ from, to: oldest, done: false });
+    }
+    s.tailTo = asOf;
+    l.cookieExpired = false;
+    l.lastError = null;
+    s.updatedAt = now;
+  } catch (e) {
+    l.lastError = e instanceof Error ? e.message : String(e);
+    if (e instanceof PruebaCookieError) { l.cookieExpired = true; l.cookieAt = Date.now(); }
+  }
 }
 
 export interface PruebaFeed {
@@ -282,31 +331,8 @@ export async function loadPruebaFeed(inst = "SPX", now = Date.now(), expWanted: 
   const s = l.store;
   const asOf = Math.min(now, s.close);
   // Cola en vivo (solo con la sesión abierta o recién cerrada sin cubrir).
-  if (s.tailTo < asOf - 1000) {
-    try {
-      // Desde el ÚLTIMO TRADE recibido (no desde el reloj) con traslape: MarketSnack publica los trades
-      // con retraso (24-nov: >1 min). Pidiendo "desde tailTo − 3 s" cada consulta llegaba vacía, tailTo
-      // avanzaba igual y desde las 10:39 no entró nada — "no se ven los agresores". Los repetidos se
-      // descartan por id.
-      let lastT = s.tailStart;
-      for (const t of s.trades) if (t.t > lastT) lastT = t.t;
-      const from = Math.max(s.tailStart, Math.min(s.tailTo, lastT) - PRUEBA_DATA_TUNING.tailOverlapMs);
-      const list = await fetchRange(inst, from, null, PRUEBA_DATA_TUNING.maxTailPages, expFilter(s), dteOf(date, exp));
-      addTrades(l, list);
-      // Tope de páginas (servidor reiniciado a media sesión): el hueco queda como tramo pendiente.
-      if (list.capped && list.length) {
-        const oldest = Math.min(...list.map((t) => t.t));
-        s.segments.push({ from, to: oldest, done: false });
-      }
-      s.tailTo = asOf;
-      l.cookieExpired = false;
-      l.lastError = null;
-      s.updatedAt = now;
-    } catch (e) {
-      l.lastError = e instanceof Error ? e.message : String(e);
-      if (e instanceof PruebaCookieError) l.cookieExpired = true;
-    }
-  }
+  if (s.tailTo < asOf - 1000 && !l.tailing) l.tailing = pullTail(l, asOf, now).finally(() => { l.tailing = null; });
+  if (l.tailing) await Promise.race([l.tailing, new Promise<void>((r) => setTimeout(r, PRUEBA_DATA_TUNING.tailWaitMs))]);
   // Barrido: vuelve a pedir lo ya pasado (con retraso, por la demora de MarketSnack) para tapar huecos
   // de la cola. 24-nov: faltaban 9:39–9:48, 10:17–10:22, 10:25–10:47 sin que nadie se diera cuenta.
   const tune = PRUEBA_DATA_TUNING;
@@ -320,7 +346,7 @@ export async function loadPruebaFeed(inst = "SPX", now = Date.now(), expWanted: 
     s.sweptTo = sweepEnd;
   }
   sortTrades(l);
-  if (!l.cookieExpired) startFill(l);
+  if (!l.cookieExpired || now - l.cookieAt > tune.cookieRetryMs) startFill(l);
   if (now - l.savedAt > PRUEBA_DATA_TUNING.saveEveryMs) save(l);
   // Cobertura sin huecos hacia atrás desde la cola.
   let coveredFrom = s.tailStart;

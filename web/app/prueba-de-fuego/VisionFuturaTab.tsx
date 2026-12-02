@@ -38,13 +38,15 @@ import { detectUnusual, mergeUnusual, snapshotOf, UNUSUAL_TUNING, type FlowSnaps
 import VisionFuturaContextPanel from "./VisionFuturaContextPanel";
 import VisionFuturaPremarketZones, { usePremarketZones } from "./VisionFuturaPremarketZones";
 import { useVolumeDelta, VOL_WINDOWS } from "./useVolumeDelta";
-import { detectVolumeSpikes, volDeltaRows } from "@/lib/visionFuturaVolumeDelta";
+import { detectVolumeSpikes, volDeltaRows, type StrikeMinute } from "@/lib/visionFuturaVolumeDelta";
 import { gridRows, gridStepFor, nativeStep } from "@/lib/visionFuturaGrid";
 import { OPEN_MAGNET_TUNING, openMagnets } from "@/lib/visionFuturaOpenMagnets";
-import { CUMULATIVE_MAGNET_TUNING, FLOW_MAGNET_TUNING, GEX_SIDE_MAGNET_TUNING, aggressorSides, flowMagnetHistory, flowMagnetsAt, gexSideMagnets, withMagnetTrend } from "@/lib/visionFuturaFlowMagnets";
+import { CUMULATIVE_MAGNET_TUNING, FLOW_MAGNET_TUNING, GEX_SIDE_MAGNET_TUNING, SOFIA_MAGNET_TUNING, aggressorSides, flowMagnetHistory, flowMagnetsAt, gexSideMagnets, withMagnetTrend } from "@/lib/visionFuturaFlowMagnets";
 import { NET_PERIODS, netBars, pickBase, snapOf, type NetPeriod, type NetSnap } from "@/lib/visionFuturaNetPeriod";
-import { buildLadder, PRUEBA_WINDOWS, windowLabel, type PruebaLadder, type PruebaResponse, type PruebaUnit, type PruebaWindow } from "@/lib/visionFuturaPrueba";
+import { backupPositions, buildLadder, fmtPrueba, hasAggressor, keepPrevious, PRUEBA_WINDOWS, windowLabel, type PruebaLadder, type PruebaResponse, type PruebaUnit, type PruebaWindow } from "@/lib/visionFuturaPrueba";
 import VisionFuturaPruebaPanel from "./VisionFuturaPruebaPanel";
+import VisionFuturaSofiaView, { type Accion, type SofiaStrikeData } from "./VisionFuturaSofiaView";
+import { pesarPorDelta } from "@/lib/visionFuturaPrueba2";
 import VisionFuturaChart, { DEFAULT_LAYERS, LAYERS, type CandleBar, type HistoryPoint, type LayerKey, type PruebaChart, type VixStrip } from "./VisionFuturaChart";
 import type { ConvertedLevel, DealerLevel, KeyLevel, KeyLevelKind, VisionFuturaReport, VisionStrikeRow } from "@/lib/visionFutura";
 
@@ -95,7 +97,7 @@ const KEY_ZOOM = "visionary.visionFutura.zoom";
 const KEY_FIT = "visionary.visionFutura.fitHeight";
 /** Vista de la escalera (Carlos, 10-nov): "Long/Short" = barras de posicionamiento siempre prendidas;
  *  "Gamma" = barras de GEX neto por strike en su lugar, con todo lo demás pero sin el posicionamiento. */
-type LadderMode = "longshort" | "gamma" | "neto" | "prueba";
+type LadderMode = "longshort" | "gamma" | "neto" | "prueba" | "prueba2";
 const KEY_PRUEBA_WIN = "visionary.visionFutura.pruebaWin";
 const KEY_PRUEBA_UNIT = "visionary.visionFutura.pruebaUnit";
 /** Vista Prueba: la escalera se amplía hasta ±N pts de SPX (× escala) para mostrar posicionamiento lejano. */
@@ -107,6 +109,9 @@ const PRUEBA_EXTRA_PTS = 150;
 const SHOW_LONGSHORT = false;
 /** Vista Prueba (Carlos, 20-nov): solo estas capas (el resto se apaga en esa vista sin tocar lo guardado). */
 const PRUEBA_LAYERS = new Set<LayerKey>(["precio", "agresor", "iman_gex", "poc", "inusuales_ms", "volumen_delta"]);
+/** Prueba 2: capas de Prueba + Imán Referencia. En Prueba 2 el Imán Referencia es el neto del ÚLTIMO MINUTO
+ *  (regla del video de SofIA), no el acumulado del día que se quedaba pegado (Carlos, 2-dic). */
+const PRUEBA2_LAYERS = new Set<LayerKey>([...PRUEBA_LAYERS, "imanes_sofia"]);
 /** Vista Prueba: refresco del flujo trade por trade. */
 const PRUEBA_REFRESH_MS = 15_000;
 /** Un piso/techo que deja de ser clave se desvanece en este tiempo en vez de desaparecer de golpe. */
@@ -344,6 +349,33 @@ function setUrlInst(id: string) {
     window.history.replaceState(null, "", u);
   } catch { /* ignorar */ }
 }
+/** Prueba 2 / SofIA: volumen por minuto con pA y pB intercambiados (ver sofiaMagnets). Caché por mapa. */
+const swapCache = new WeakMap<Map<number, StrikeMinute[]>, Map<number, StrikeMinute[]>>();
+function swapPutSides(by: Map<number, StrikeMinute[]>): Map<number, StrikeMinute[]> {
+  let m = swapCache.get(by);
+  if (!m) {
+    m = new Map();
+    for (const [k, mins] of by) m.set(k, mins.map((x) => ({ ...x, pA: x.pB, pB: x.pA })));
+    swapCache.set(by, m);
+  }
+  return m;
+}
+/** Prueba 2: volumen pesado por delta, recalculado solo si cambia el volumen o llega otra vela. */
+const deltaCache = new WeakMap<Map<number, StrikeMinute[]>, { key: string; out: Map<number, StrikeMinute[]> }>();
+function pesoDeltaCached(by: Map<number, StrikeMinute[]>, exp: string, candles: CandleBar[], spot: number): Map<number, StrikeMinute[]> {
+  const key = `${exp}|${candles.length}|${candles.at(-1)?.time ?? 0}`;
+  const hit = deltaCache.get(by);
+  if (hit && hit.key === key) return hit.out;
+  const closes = new Map(candles.map((c) => [c.time, c.close] as [number, number]));
+  let last: number | null = null;
+  const out = pesarPorDelta(by, exp, (t) => {
+    const c = closes.get(t) ?? closes.get(t - 60);
+    if (c != null) last = c;
+    return last;
+  }, spot);
+  deltaCache.set(by, { key, out });
+  return out;
+}
 /** Acciones abiertas con el buscador (las más recientes primero). */
 const KEY_RECENT = "visionary.visionFutura.recientes";
 const isFixedInst = (id: string) => INSTRUMENT_OPTIONS.some((o) => o.id === id);
@@ -359,6 +391,8 @@ function expLabel(date: string, dte: number): string {
 export default function VisionFuturaTab() {
   const [radius, setRadius] = useState<number>(60);
   const [ladder, setLadder] = useState<LadderMode>(SHOW_LONGSHORT ? "longshort" : "prueba");
+  // "Prueba 2" (Carlos, 2-dic-2026): MISMA escalera que Prueba (velas, Magneto…), barras/agresor de /api/vision-futura/prueba2.
+  const isPrueba = ladder === "prueba" || ladder === "prueba2";
   const [inst, setInst] = useState<InstrumentId>("SPX");
   const [recientes, setRecientes] = useState<string[]>(["TSLA"]);
   const [expIdx, setExpIdx] = useState(0);
@@ -402,7 +436,9 @@ export default function VisionFuturaTab() {
   const [pruebaWin, setPruebaWin] = useState<PruebaWindow>(15);
   // Medida de las barras: contratos (default, como la columna de SofIA) o $ de delta.
   const [pruebaUnit, setPruebaUnit] = useState<PruebaUnit>("contratos");
-  const [prueba, setPrueba] = useState<{ data: PruebaResponse; at: number } | null>(null);
+  const [pruebaState, setPrueba] = useState<{ data: PruebaResponse; at: number; key: string } | null>(null);
+  // Último lado por strike con datos (Imán GEX × lado en vivo): cubre los segundos sin velas al abrir.
+  const gexSidesRef = useRef<{ key: string; at: number; sides: Map<number, number> } | null>(null);
   const [pruebaErr, setPruebaErr] = useState<string | null>(null);
   const [pruebaLoading, setPruebaLoading] = useState(false);
   /** Pisos/techos clave vistos: strike → último momento en que fueron clave (para desvanecerlos). */
@@ -454,7 +490,13 @@ export default function VisionFuturaTab() {
       if (ZOOMS.some((z) => z.min === savedZoom)) setZoom(savedZoom);
       if (window.localStorage.getItem(KEY_FIT) === "1") setFitHeight(true);
       const savedLadder = window.localStorage.getItem(KEY_LADDER);
-      if (savedLadder === "gamma" || savedLadder === "neto" || savedLadder === "prueba") setLadder(savedLadder);
+      // Prueba 2 vive en su propia pestaña del navegador (?vista=prueba2); no se restaura desde lo guardado.
+      if (new URLSearchParams(window.location.search).get("vista") === "prueba2") {
+        setLadder("prueba2");
+        // Imán GEX × lado e Imán Referencia prendidos de entrada en la pestaña de Prueba 2; sus chips los apagan.
+        setLayers((prev) => ({ ...prev, iman_gex: true, imanes_sofia: true }));
+      }
+      else if (savedLadder === "gamma" || savedLadder === "neto" || savedLadder === "prueba") setLadder(savedLadder);
       const savedPw = window.localStorage.getItem(KEY_PRUEBA_WIN);
       const pw = PRUEBA_WINDOWS.find((x) => String(x) === savedPw);
       if (pw != null) setPruebaWin(pw);
@@ -471,29 +513,39 @@ export default function VisionFuturaTab() {
     ? (replay.ticks[0].time + Math.min(replayMin, replayLastMin(replay)) * 60) * 1000 : null;
   const pruebaReplayDate = mode === "repeticion" ? replay?.date ?? null : null;
   const pruebaExp = mode === "repeticion" ? replay?.expiration || replay?.date || null : data?.expiration ?? null;
+  // Los datos son de ESTE activo/vencimiento/modo; los de otro no se pintan mientras llega lo nuevo.
+  const pruebaKey = `${ladder === "prueba2" ? "p2" : "p1"}|${inst}|${mode}|${inst === "SPX" ? "" : pruebaExp ?? ""}|${pruebaReplayDate ?? ""}`;
+  const prueba = pruebaState?.key === pruebaKey ? pruebaState : null;
   useEffect(() => {
-    if (ladder !== "prueba" || !pruebaSupported(inst)) return;
+    if (!isPrueba || !pruebaSupported(inst)) return;
     if (mode !== "vivo" && (pruebaReplayAt == null || !pruebaReplayDate)) return;
-    // TSLA/acciones: el vencimiento que muestra la pestaña (los martes no hay 0DTE de TSLA).
-    if (inst !== "SPX" && !pruebaExp) return;
+    // El vencimiento que muestra la pestaña (TSLA no tiene 0DTE los martes; SPX/SPY/NQ/QQQ = hoy).
+    if (!pruebaExp) return;
     let alive = true;
     const replayQs = mode === "vivo" ? "" : `&date=${pruebaReplayDate}&at=${pruebaReplayAt}`;
-    const expQs = inst !== "SPX" && pruebaExp ? `&exp=${pruebaExp}` : "";
+    const expQs = `&exp=${pruebaExp}`;
+    let busy = false;
     const pull = async () => {
+      if (busy) return; // una a la vez: una respuesta vieja no puede pisar a la nueva
+      busy = true;
       setPruebaLoading(true);
       try {
-        const res = await fetch(`/api/vision-futura/prueba?inst=${encodeURIComponent(inst)}&w=${pruebaWin}&u=${pruebaUnit}${replayQs}${expQs}`, { cache: "no-store" });
+        const res = await fetch(`/api/vision-futura/${ladder === "prueba2" ? "prueba2" : "prueba"}?inst=${encodeURIComponent(inst)}&w=${pruebaWin}&u=${pruebaUnit}${replayQs}${expQs}`, { cache: "no-store", signal: AbortSignal.timeout(30_000) });
         const json = await res.json();
         if (!alive) return;
-        if (!res.ok || json.error) {
+        // Un 200 puede traer `error` (falló UN tramo en segundo plano) junto con datos buenos: esos se
+        // pintan igual. Antes se tiraba toda la respuesta (1-dic).
+        if (!res.ok || !Array.isArray(json.cur)) {
           setPruebaErr(json.cookieExpired ? "Cookie de MarketSnack expirada" : json.error ?? `Error ${res.status}`);
         } else {
-          setPrueba({ data: json as PruebaResponse, at: Date.now() });
+          const next = { data: json as PruebaResponse, at: Date.now(), key: pruebaKey };
+          setPrueba((old) => (mode === "vivo" && old?.key === pruebaKey && keepPrevious(old.data, next.data) ? old : next));
           setPruebaErr(null);
         }
       } catch (e) {
         if (alive) setPruebaErr(e instanceof Error ? e.message : String(e));
       } finally {
+        busy = false;
         if (alive) setPruebaLoading(false);
       }
     };
@@ -505,7 +557,7 @@ export default function VisionFuturaTab() {
     pull();
     const id = window.setInterval(pull, PRUEBA_REFRESH_MS);
     return () => { alive = false; window.clearInterval(id); };
-  }, [ladder, inst, mode, pruebaWin, pruebaUnit, pruebaReplayAt, pruebaReplayDate, pruebaExp]);
+  }, [ladder, inst, mode, pruebaWin, pruebaUnit, pruebaReplayAt, pruebaReplayDate, pruebaExp, pruebaKey]);
 
   const load = useCallback(async () => {
     const key = `${radius}|${inst}|${expIdx}`;
@@ -764,8 +816,26 @@ export default function VisionFuturaTab() {
     try { window.localStorage.setItem(KEY_LAYERS, JSON.stringify(next)); } catch { /* ignorar */ }
   };
   const pickLadder = (m: LadderMode) => {
+    // Prueba 2 (Carlos, 2-dic): se abre en OTRA pestaña del navegador con el mismo instrumento; si el
+    // navegador bloquea la ventana, se abre aquí. En esa pestaña, elegir otra vista quita ?vista=.
+    if (m === "prueba2") {
+      if (ladder === "prueba2") return;
+      let win: Window | null = null;
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set("vf", inst);
+        u.searchParams.set("vista", "prueba2");
+        win = window.open(u.toString(), "_blank");
+      } catch { /* ignorar */ }
+      if (!win) setLadder("prueba2");
+      return;
+    }
     setLadder(m);
-    try { window.localStorage.setItem(KEY_LADDER, m); } catch { /* ignorar */ }
+    try {
+      window.localStorage.setItem(KEY_LADDER, m);
+      const u = new URL(window.location.href);
+      if (u.searchParams.has("vista")) { u.searchParams.delete("vista"); window.history.replaceState(null, "", u); }
+    } catch { /* ignorar */ }
   };
   const pickPruebaWin = (x: PruebaWindow) => {
     setPruebaWin(x);
@@ -864,7 +934,8 @@ export default function VisionFuturaTab() {
     expiration: mode === "repeticion" && replay ? replay.expiration || replay.date : data?.expiration ?? null,
     spot: replayVolRange?.spot ?? data?.spot.spx ?? null,
     radius: mode === "repeticion" && replay ? replayVolRange?.radius ?? replay.radius : data?.radius ?? null,
-    enabled: ((layers.volumen_delta && layers.agresor) || layers.iman_flujo || layers.imanes_sofia || layers.iman_acumulado || layers.iman_gex) && !NIGHT_IDS.includes(inst),
+    // Vista Prueba: siempre, es su respaldo de barras y agresor.
+    enabled: (isPrueba || (layers.volumen_delta && layers.agresor) || layers.iman_flujo || layers.imanes_sofia || layers.iman_acumulado || layers.iman_gex) && !NIGHT_IDS.includes(inst),
   });
   // Frescura del volumen delta (Carlos, 19-nov: "nunca quiero retrasos, siempre respaldo y que siempre
   // salga"). En vivo con la sesión abierta, si la última vela tiene más de 3 min (10 con MarketSnack de
@@ -970,8 +1041,8 @@ export default function VisionFuturaTab() {
     };
   })();
   // Vista "Prueba": escalera con la fórmula oficial; la gamma sale de las mismas filas (columna GEX).
-  const pruebaUnavailable = ladder !== "prueba" ? null
-    : !pruebaSupported(inst) ? "La vista Prueba por ahora es solo para SPX, TSLA y acciones (el flujo trade por trade de NQ/SPY/QQQ todavía no se baja)." : null;
+  const pruebaUnavailable = !isPrueba ? null
+    : !pruebaSupported(inst) ? "La vista Prueba no está disponible en modo noche: MarketSnack no trae el flujo trade por trade de las opciones de CME (/ES, /NQ)." : null;
   // En la repetición cada paso son 5 min: se compara contra el paso anterior, sin retener.
   const replayUnusual = tick && replayPrevAgg ? detectUnusual(tick.rows, replayPrevAgg, tick.time * 1000) : [];
   const liveUnusual = unusual.filter((h) => Date.now() - h.at <= UNUSUAL_TUNING.holdMs);
@@ -1057,9 +1128,42 @@ export default function VisionFuturaTab() {
     }
     chartCandles = out;
   }
+  // ── Respaldos de la vista Prueba en vivo (Carlos, 1-dic: "quiero que siempre se muestre") ──
+  // Barras: Prueba → contratos netos del día (tastytrade) → $ neto del día. Agresor: Prueba al día →
+  // volumen delta → $ compras/ventas → la última ventana de Prueba con su hora. Solo datos de hoy.
+  const pruebaLiveOn = isPrueba && !pruebaUnavailable && !tick;
+  const volToT = vol ? vol.asOfT + (vol.resolutionSec > 60 ? 60 : 0) : 0;
+  const volUsable = pruebaLiveOn && !!vol && vol.minutes.size > 0 && !volStale && vol.newestT >= vol.sessionOpen;
+  // Desde la apertura de la sesión que trae el volumen. Antes de las 9:30 NY esa sesión es la ANTERIOR
+  // (más la noche): se muestra, pero con su fecha, nunca como "del día"; al abrir no se mezcla con hoy.
+  const volDaySec = vol ? volToT - vol.sessionOpen : null;
+  const nyDay = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+  const volSpan = !vol || nyDay(vol.sessionOpen * 1000) === nyDay(Date.now()) ? "del día" : `desde la apertura del ${nyDay(vol.sessionOpen * 1000)}`;
+  const pruebaHasBars = !!prueba && prueba.data.cur.some((p) => p.net !== 0);
+  const pruebaBackupPos = volUsable && !pruebaHasBars ? backupPositions(volDeltaRows(vol!.minutes, volToT, volDaySec)) : [];
+  const pruebaNetBars = pruebaLiveOn && view.marketOpen && !pruebaHasBars && pruebaBackupPos.length === 0
+    ? netBars(view.rows, null, "dia").filter((b) => b.net !== 0) : [];
+  const pruebaBarSource: "prueba" | "vol" | "usd" = pruebaBackupPos.length ? "vol" : pruebaNetBars.length ? "usd" : "prueba";
+  const pruebaVolWin = pruebaWin === "1D" ? volDaySec : Math.max(pruebaWin * 60, vol?.resolutionSec ?? 60);
+  const pruebaMaxLag = (inst === "SPX" ? 3 : 10) * 60_000;
+  const pruebaAggSource = ((): "prueba" | "vol" | "usd" | "anterior" => {
+    if (!pruebaLiveOn) return "prueba";
+    const has = !!prueba && hasAggressor(prueba.data.agg);
+    const fresh = has && (!view.marketOpen
+      || (Date.now() - prueba!.at < 60_000 && Date.now() - (prueba!.data.lastTradeT ?? 0) < pruebaMaxLag
+        && (prueba!.data.aggAsOf ?? prueba!.data.asOf) >= prueba!.data.asOf));
+    if (fresh) return "prueba";
+    if (volUsable && volDeltaRows(vol!.minutes, volToT, pruebaVolWin).some((r) => r.cA + r.pA + r.cB + r.pB > 0)) return "vol";
+    if (view.marketOpen && view.rows.some((r) => r.compras > 0 || r.ventas > 0)) return "usd";
+    return has ? "anterior" : "prueba";
+  })();
   const pruebaView = ((): { ladder: PruebaLadder; rows: typeof view.rows; chart: PruebaChart } | null => {
-    if (ladder !== "prueba" || pruebaUnavailable || !prueba) return null;
-    const d = prueba.data;
+    if (!isPrueba || pruebaUnavailable || pruebaBarSource === "usd") return null;
+    const backup = pruebaBarSource === "vol";
+    if (!prueba && !backup) return null;
+    const d = backup
+      ? { cur: pruebaBackupPos, prev: pruebaBackupPos, agg: prueba?.data.agg ?? [], cumulative: true, window: pruebaWin, unit: "contratos" as PruebaUnit }
+      : prueba!.data;
     // Las MISMAS filas que dibuja la escalera: cuadrícula + filas vacías hasta cubrir el rango del precio.
     const pxVals = (chartCandles.length ? chartCandles.flatMap((c) => [c.high, c.low]) : view.priceSeries.map((x) => x.value))
       .concat(view.spot.spx).filter((v) => Number.isFinite(v) && v > 0);
@@ -1081,7 +1185,7 @@ export default function VisionFuturaTab() {
     const lad = buildLadder(new Map(d.cur.map((p) => [p.strike, p])), new Map(d.prev.map((p) => [p.strike, p])), strikes, gexBy, view.spot.spx);
     // Desvanecido: lo que deja de ser clave se queda tenue PRUEBA_FADE_MS (se recalcula en cada refresco).
     const seenMap = pruebaMarksRef.current;
-    const now = prueba.at;
+    const now = prueba?.at ?? Date.now();
     for (const k of [...lad.techos, ...lad.pisos]) seenMap.set(`${k.kind}|${k.strike}`, { strike: k.strike, kind: k.kind, rank: k.rank, seen: now });
     const marks: PruebaChart["marks"] = new Map();
     for (const [key, m] of seenMap) {
@@ -1097,12 +1201,38 @@ export default function VisionFuturaTab() {
       rows,
       chart: {
         ladder: lad,
-        agg: new Map(d.agg.map((a) => [a.strike, a])),
-        label: d.cumulative ? `día · ▲ vs hace ${d.window === "1D" ? "15m" : windowLabel(d.window)}` : windowLabel(d.window),
+        agg: pruebaAggSource === "vol" || pruebaAggSource === "usd" ? null : new Map(d.agg.map((a) => [a.strike, a])),
+        backup,
+        label: backup ? `volumen ${volSpan}` : d.cumulative ? `día · ▲ vs hace ${d.window === "1D" ? "15m" : windowLabel(d.window)}` : windowLabel(d.window),
         unit: d.unit ?? "delta",
         marks,
       },
     };
+  })();
+  // Vista Prueba con el diseño de SofIA (Carlos, 2-dic: "hazme el mismo diseño de Prueba 2 en Prueba… solo
+  // diseño"): mismos números de Prueba — sus barras (o el respaldo), su agresor de la ventana elegida y sus
+  // buckets (Compra/Venta call/put). Solo cambia cómo se dibuja.
+  const pruebaSofia = ((): { data: Map<number, SofiaStrikeData>; aggUsd: boolean } | null => {
+    if (ladder !== "prueba") return null;
+    const out = new Map<number, SofiaStrikeData>();
+    const get = (k: number) => {
+      let d = out.get(k);
+      if (!d) { d = { bar: 0, accion: null, accionN: 0, neto: 0, netoPrev: 0 }; out.set(k, d); }
+      return d;
+    };
+    if (pruebaView) {
+      for (const b of pruebaView.ladder.bars) {
+        const d = get(b.strike);
+        d.bar = b.net;
+        const opts: [Accion, number][] = [["Compra call", b.buckets.largoCall], ["Compra put", b.buckets.largoPut], ["Venta call", b.buckets.cortoCall], ["Venta put", b.buckets.cortoPut]];
+        for (const [a, v] of opts) if (Math.abs(v) > d.accionN) { d.accion = a; d.accionN = Math.abs(v); }
+      }
+    } else {
+      for (const b of pruebaNetBars) get(b.strike).bar = b.net;
+    }
+    const agg = prueba && hasAggressor(prueba.data.agg) ? prueba.data.agg : null;
+    if (agg) for (const a of agg) { const d = get(a.strike); d.neto = a.buy - a.sell; d.netoPrev = a.prevBuy - a.prevSell; }
+    return { data: out, aggUsd: !!agg };
   })();
   // Ganada / perdida / abierta de cada alerta con las velas de 1 min (máximo y mínimo): en vivo
   // rellena las que no traen resultado del servidor (las de antes de este cambio); en la repetición
@@ -1127,8 +1257,9 @@ export default function VisionFuturaTab() {
 
   // Imanes por FLUJO (últimos 15 min, ±70 pts × escala) y dónde estuvieron en el día. El mismo cálculo
   // con 1 min y ±75 pts = modelo "imanesSofia" (copia del imán de la app SofIA).
-  const magnetsFor = (on: boolean, tune: { windowSec: number; radiusPts: number; minContracts: number }, windowLabel: string) => {
+  const magnetsFor = (on: boolean, tune: { windowSec: number; radiusPts: number; minContracts: number }, windowLabel: string, minutesOver?: Map<number, StrikeMinute[]>) => {
     if (!vol || !on || isNightInst) return null;
+    const mins = minutesOver ?? vol.minutes;
     const volDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(vol.sessionOpen * 1000));
     if (tick && replay?.date !== volDate) return null;
     const toT = tick ? Math.floor(cursorSec / 60) * 60 : vol.asOfT;
@@ -1141,13 +1272,13 @@ export default function VisionFuturaTab() {
       if (c != null) lastClose = c;
       return lastClose ?? (closes.size === 0 ? view.spot.spx : null);
     };
-    const history = flowMagnetHistory(vol.minutes, vol.sessionOpen, toT, spotAt, o);
+    const history = flowMagnetHistory(mins, vol.sessionOpen, toT, spotAt, o);
     // Mismo precio que el último minuto del historial (cierre de la vela), para que no se contradigan.
     const spotNow = closes.get(toT - 60) ?? view.spot.spx;
-    const now = flowMagnetsAt(vol.minutes, toT, spotNow, o);
+    const now = flowMagnetsAt(mins, toT, spotNow, o);
     return {
       // El acumulado lleva además la tendencia de la fuerza y desde cuándo está fijo.
-      now: tune === CUMULATIVE_MAGNET_TUNING ? withMagnetTrend(vol.minutes, now, history, toT) : now,
+      now: tune === CUMULATIVE_MAGNET_TUNING ? withMagnetTrend(mins, now, history, toT) : now,
       history,
       windowLabel,
     };
@@ -1155,7 +1286,21 @@ export default function VisionFuturaTab() {
   const flowMagnets = magnetsFor(layers.iman_flujo, FLOW_MAGNET_TUNING, "15 min");
   // Imán Referencia = como Sofía (19-nov): neto call/put ACUMULADO del día con filtro de posiciones
   // abiertas (solo cuenta lo que pasa del OI de apertura). Motor: lib/visionFuturaOpenMagnets.ts.
+  // Prueba 2 (Carlos, 2-dic: "prueba por delta"): compras/ventas pesadas por |delta| de cada minuto, como el
+  // `perfil=delta` de SofIA. Se usan para el Imán Referencia y las columnas Ventas/Compras de la vista SofIA.
+  const deltaMinutes = ladder === "prueba2" && vol && !isNightInst
+    ? pesoDeltaCached(vol.minutes, data.expiration ?? "", chartCandles, view.spot.spx) : null;
+  const sofiaMinutes = deltaMinutes ? swapPutSides(deltaMinutes) : null;
   const sofiaMagnets = (() => {
+    // Prueba 2 (Carlos, 2-dic: "no me salen los imanes de referencia en Prueba 2"): neto del último minuto
+    // (SOFIA_MAGNET_TUNING), que se mueve con el flujo; el resto de las vistas sigue con el acumulado.
+    // Como SofIA (Zoom 2-dic 10:54: 7,380 "Compra put" con 608 compras = Imán + 7,380 · 608): neto =
+    // compras al ask − ventas al bid (calls + puts). El motor suma cA + pB − cB − pA, así que se le pasa el
+    // volumen con pA y pB intercambiados → cA + pA − cB − pB.
+    // Zoom 10:59 → 11:01: su Imán + 7,380 (556 → 542) = su columna Compras de 7,380, que es el NETO DE LA
+    // SESIÓN (no del último minuto; "▲▼ vs 1 min" solo es la flecha). Radio ±50: tomó 7,360 a 43 pts y dejó
+    // fuera 7,350 a 53 pts con más ventas.
+    if (ladder === "prueba2") return magnetsFor(layers.imanes_sofia, { ...SOFIA_MAGNET_TUNING, windowSec: 86_400, radiusPts: 50 }, "sesión", sofiaMinutes ?? undefined);
     if (!vol || !layers.imanes_sofia || isNightInst) return null;
     const volDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(vol.sessionOpen * 1000));
     if (tick && replay?.date !== volDate) return null;
@@ -1174,6 +1319,34 @@ export default function VisionFuturaTab() {
   })();
   const cumMagnets = magnetsFor(layers.iman_acumulado, CUMULATIVE_MAGNET_TUNING, "día");
   // Imán GEX × lado (capturas de SofIA 12-nov): fuerza = |GEX neto| del strike, lado = agresor de 5 min.
+  // Lado del Imán GEX × lado en vivo (1-dic, Carlos: "imán GEX × lado no sale"): al abrir, tastytrade pasa
+  // unos segundos sin ninguna vela → ningún strike tenía lado. Cadena: velas de 5 min (igual que siempre)
+  // → flujo trade por trade de Prueba → el último lado con datos (máx. 5 min).
+  const gexSides = ((): { sides: Map<number, number>; source: "vol" | "prueba" | "anterior"; at: number } | null => {
+    if (tick || isNightInst || !layers.iman_gex) return null;
+    const some = (m: Map<number, number>) => [...m.values()].some((v) => v !== 0);
+    const key = `${inst}|${data.expiration}`;
+    const now = Date.now();
+    const keep = (sides: Map<number, number>, source: "vol" | "prueba") => {
+      gexSidesRef.current = { key, at: now, sides };
+      return { sides, source, at: now };
+    };
+    // Prueba 2 (Carlos, 2-dic 10:21): el lado sale PRIMERO del flujo estricto ask/bid de 5 min de Prueba 2.
+    // Comparado con SofIA (− 7,425 / + 7,405): con este lado coinciden los dos; con las velas de volumen
+    // el + caía en 7,360.
+    if (ladder === "prueba2" && prueba && now - prueba.at < 60_000) {
+      const m = new Map(prueba.data.sides5m ?? []);
+      if (some(m)) return keep(m, "prueba");
+    }
+    const volSides = vol ? aggressorSides(vol.minutes, vol.asOfT, GEX_SIDE_MAGNET_TUNING.windowSec) : null;
+    if (volSides && !volStale && some(volSides)) return keep(volSides, "vol");
+    if (prueba && now - prueba.at < 60_000) {
+      const m = new Map(prueba.data.sides5m ?? []);
+      if (some(m)) return keep(m, "prueba");
+    }
+    const last = gexSidesRef.current;
+    return last && last.key === key && now - last.at < 5 * 60_000 ? { sides: last.sides, source: "anterior", at: last.at } : null;
+  })();
   const gexMagnets = (() => {
     if (!layers.iman_gex) return null;
     // Modo noche (/ES, /NQ): sin velas de opciones por minuto → el lado sale del $ comprado − vendido
@@ -1187,18 +1360,33 @@ export default function VisionFuturaTab() {
       });
       return { ...r, ladoFuente: "sesion_usd" as const };
     }
-    if (!vol) return null;
-    const volDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(vol.sessionOpen * 1000));
-    if (tick && replay?.date !== volDate) return null;
-    const toT = tick ? Math.floor(cursorSec / 60) * 60 : vol.asOfT;
-    const sides = aggressorSides(vol.minutes, toT, GEX_SIDE_MAGNET_TUNING.windowSec);
+    let sides: Map<number, number>;
+    if (tick) {
+      if (!vol) return null;
+      const volDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(vol.sessionOpen * 1000));
+      if (replay?.date !== volDate) return null;
+      sides = aggressorSides(vol.minutes, Math.floor(cursorSec / 60) * 60, GEX_SIDE_MAGNET_TUNING.windowSec);
+    } else {
+      if (!gexSides) return null;
+      sides = gexSides.sides;
+    }
     // NQ: GEX total del Nasdaq-100 = NDX propio + QQQ pasado a NDX (el servidor lo manda en vivo;
     // en repetición no hay → solo el propio). Los dos están en $ por 1 %, se suman.
     const etf = !tick && data?.etfGex?.length ? new Map(data.etfGex.map((g) => [g.strike, g.netGex])) : null;
     const gexRows = view.rows.map((r) => ({ strike: r.spx, netGex: r.netGex + (etf?.get(r.spx) ?? 0) }));
+    // Escalado por instrumento (24-nov, Carlos: "no veo los imanes GEX × lado" en TSLA): el mínimo fijo de
+    // $5M por strike y ±40 × escala (±5.6 pts en TSLA = 2 strikes) eran de SPX; en TSLA los strikes junto
+    // al precio traen $2–4M y nunca pasaban. Fuera de SPX: mínimo = 5 % del mayor |GEX| de la escalera
+    // (tope $5M) y radio de al menos 6 strikes.
+    const isSpxLike = inst === "SPX" || inst === "ESN";
+    const maxGexM = gexRows.reduce((m, r) => Math.max(m, Math.abs(r.netGex) / 1e6), 0);
+    const stepPts = (tick ? replay?.strikeStep : data?.strikeStep) ?? 5;
     return gexSideMagnets(gexRows, sides, view.spot.spx, {
-      radius: GEX_SIDE_MAGNET_TUNING.radiusPts * scale,
+      radius: isSpxLike ? GEX_SIDE_MAGNET_TUNING.radiusPts * scale : Math.max(GEX_SIDE_MAGNET_TUNING.radiusPts * scale, 6 * stepPts),
+      minGexM: isSpxLike ? undefined : Math.min(GEX_SIDE_MAGNET_TUNING.minGexM, maxGexM * 0.05),
       minSideContracts: inst === "NQ" ? GEX_SIDE_MAGNET_TUNING.minSideContractsThin : GEX_SIDE_MAGNET_TUNING.minSideContracts,
+      // Prueba 2: empate a ≤10 % de GEX → el más cercano al precio (Carlos, 2-dic).
+      tieFrac: ladder === "prueba2" ? 0.1 : undefined,
     });
   })();
 
@@ -1253,6 +1441,14 @@ export default function VisionFuturaTab() {
           // Respaldos activos (Carlos, 2-nov-2026: "siempre que haya un fallo quiero que siempre haya respaldo").
           const list = [
             ...(view.backups ?? []),
+            ...(gexSides?.source === "prueba" && ladder !== "prueba2" ? ["Lado del Imán GEX: flujo trade por trade de MarketSnack, 5 min (sin velas de volumen)"] : []),
+            ...(gexSides?.source === "anterior" ? [`Lado del Imán GEX: último dato, de las ${timeNy(new Date(gexSides.at).toISOString())} NY`] : []),
+            ...(pruebaBarSource === "vol" ? [`Barras de Prueba: contratos netos ${volSpan}, de ${vol?.source === "marketsnack" ? "MarketSnack (5 min)" : "tastytrade"} (sin flujo trade por trade; no marca pisos ni techos)`] : []),
+            ...(pruebaBarSource === "usd" ? ["Barras de Prueba: $ neto del día (sin flujo trade por trade ni volumen por contrato)"] : []),
+            ...(pruebaAggSource === "vol" ? [`Agresor de Prueba: volumen por contrato de ${vol?.source === "marketsnack" ? "MarketSnack (5 min)" : "tastytrade"}`] : []),
+            ...(pruebaAggSource === "usd" ? ["Agresor de Prueba: $ compras/ventas"] : []),
+            ...(pruebaAggSource === "anterior" && prueba ? [`Agresor de Prueba: último dato, de las ${timeNy(new Date(prueba.data.aggAsOf ?? prueba.data.asOf).toISOString())} NY`] : []),
+            ...(pruebaLiveOn && view.marketOpen && pruebaHasBars && prueba && Date.now() - (prueba.data.lastTradeT ?? prueba.at) > pruebaMaxLag ? [`Barras de Prueba: último trade de las ${timeNy(new Date(prueba.data.lastTradeT ?? prueba.at).toISOString())} NY`] : []),
             ...(candles?.source === "yahoo" ? ["Velas 1 min: Yahoo (tastytrade DXLink no respondió)"] : []),
             ...(vol && vol.minutes.size === 0 && layers.volumen_delta ? ["Agresor: $ neto compras − ventas (sin volumen por contrato de tastytrade ni MarketSnack)"] : []),
             ...(vol && vol.minutes.size > 0 && vol.source === "marketsnack" && layers.volumen_delta && !volStale ? ["Volumen delta: MarketSnack en tramos de 5 min (tastytrade DXLink no respondió)"] : []),
@@ -1390,8 +1586,9 @@ export default function VisionFuturaTab() {
             <button className={ladder === "gamma" ? "active" : ""} onClick={() => pickLadder("gamma")} title="Barras de GEX neto por strike: verde = frena el precio, rojo = lo acelera">Gamma</button>
             <button className={ladder === "neto" ? "active" : ""} onClick={() => pickLadder("neto")} title="Una barra neta por strike del periodo: verde → Long (calls compradas + puts vendidas), morada ← Short; tenue = poco dinero">Neto</button>
             <button className={ladder === "prueba" ? "active" : ""} onClick={() => pickLadder("prueba")} title="Fórmula oficial sobre el flujo trade por trade: delta $ × apertura, spreads en su strike vendido; verde → LARGO, roja ← CORTO; pisos celestes y techos amarillos">Prueba</button>
+            <button className={ladder === "prueba2" ? "active" : ""} onClick={() => pickLadder("prueba2")} title="Prueba 2: la misma escalera de Prueba (velas, Magneto, pisos/techos) con barras y agresor estrictos: solo trades en el ask (compra) o en el bid (venta), los del medio se ignoran; contratos netos sin agrupar spreads">Prueba 2</button>
           </div>
-          {ladder === "prueba" && (
+          {isPrueba && (
             <div className="view-toggle" style={{ alignItems: "center" }}>
               {/* Carlos, 20-nov: las barras siempre son del día; estos botones solo eligen la ventana del agresor (y del ▲). */}
               <span style={{ fontSize: 12, color: "var(--muted)", padding: "0 6px" }} title="Las barras de posicionamiento siempre son el acumulado del día">Agresor:</span>
@@ -1400,7 +1597,7 @@ export default function VisionFuturaTab() {
               ))}
             </div>
           )}
-          {ladder === "prueba" && (
+          {isPrueba && (
             <div className="view-toggle">
               <button className={pruebaUnit === "contratos" ? "active" : ""} onClick={() => pickPruebaUnit("contratos")} title="Barras en contratos del agresor (como SofIA): las compras de puts lejanos pesan igual que cerca del precio">Contratos</button>
               <button className={pruebaUnit === "delta" ? "active" : ""} onClick={() => pickPruebaUnit("delta")} title="Barras en $ de delta (fórmula oficial): lo cercano al precio pesa más, lo muy OTM casi no se ve">Delta $</button>
@@ -1423,7 +1620,7 @@ export default function VisionFuturaTab() {
           </div>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-          {LAYERS.filter((l) => l.key !== "posicionamiento" && l.key !== "magneto" && l.key !== "agresor_neto" && (ladder !== "prueba" || PRUEBA_LAYERS.has(l.key))).map((l) => {
+          {LAYERS.filter((l) => l.key !== "posicionamiento" && l.key !== "magneto" && l.key !== "agresor_neto" && (!isPrueba || (ladder === "prueba2" ? PRUEBA2_LAYERS : PRUEBA_LAYERS).has(l.key))).map((l) => {
             const on = layers[l.key];
             return (
               <button
@@ -1543,7 +1740,7 @@ export default function VisionFuturaTab() {
         {ladder === "prueba" && (
           <VisionFuturaPruebaPanel
             data={prueba?.data ?? null}
-            ladder={pruebaView?.ladder ?? null}
+            ladder={pruebaView && !pruebaView.chart.backup ? pruebaView.ladder : null}
             error={pruebaErr}
             loading={pruebaLoading}
             unavailable={pruebaUnavailable}
@@ -1551,7 +1748,44 @@ export default function VisionFuturaTab() {
             windowName={prueba ? windowLabel(prueba.data.window) : windowLabel(pruebaWin)}
           />
         )}
-        {view.rows.length === 0 ? (
+        {(ladder === "prueba2" || ladder === "prueba") && view.rows.length > 0 ? (
+          // Prueba 2 con el diseño de SofIA (Carlos, 2-dic: "así quiero que se vea Prueba 2"); Prueba con el
+          // mismo diseño pero sus propios datos (pruebaSofia).
+          <VisionFuturaSofiaView
+            rows={(() => {
+              const spot = view.spot.spx;
+              const half = 75 * scale;
+              const gexBy = new Map(view.rows.map((r) => [r.spx, r] as [number, VisionStrikeRow]));
+              const hi = Math.ceil((spot + half) / gridStep) * gridStep;
+              const lo = Math.floor((spot - half) / gridStep) * gridStep;
+              const out: { strike: number; es: number | null; gex: number }[] = [];
+              for (let k = hi; k >= lo - 1e-9; k = Math.round((k - gridStep) * 100) / 100) {
+                const r = gexBy.get(k);
+                const basis = view.conversion.esBasis;
+                out.push({ strike: k, es: r?.es ?? (basis != null ? k + basis : null), gex: r?.netGex ?? 0 });
+              }
+              return out;
+            })()}
+            candles={chartCandles}
+            spot={view.spot.spx}
+            toT={tick ? Math.floor(cursorSec / 60) * 60 : vol?.asOfT ?? Math.floor(Date.now() / 60_000) * 60}
+            sessionOpen={vol?.sessionOpen ?? (chartCandles[0]?.time ?? Math.floor(Date.now() / 1000))}
+            minutes={ladder === "prueba2" && vol && !isNightInst ? vol.minutes : null}
+            aggMinutes={ladder === "prueba2" ? deltaMinutes : null}
+            magnets={ladder === "prueba2" ? sofiaMagnets : gexMagnets ? { now: gexMagnets, history: [] } : null}
+            override={pruebaSofia?.data ?? null}
+            fmtAgg={ladder === "prueba" ? (v) => (v ? fmtPrueba(v, "delta").replace(/^[+−]/, "") : "0") : undefined}
+            fmtCont={ladder === "prueba" ? (v) => fmtPrueba(v, prueba?.data.unit ?? pruebaUnit).replace(/^[+−]/, "") : undefined}
+            vsLabel={ladder === "prueba" ? `▲▼ vs ${windowLabel(pruebaWin)} antes` : undefined}
+            ariaLabel={ladder === "prueba" ? "Escalera Prueba estilo SofIA" : undefined}
+            footnote={ladder === "prueba" ? `Mismos datos de Prueba con el diseño de SofIA. Ventas / Compras = agresor de Prueba en $ de prima (ventana ${windowLabel(pruebaWin)}; ▲▼ = contra la ventana anterior). Barras, etiqueta y Contratos = posicionamiento de Prueba del día (${(prueba?.data.unit ?? pruebaUnit) === "delta" ? "$ de delta" : "contratos"}). Imán + / Imán − = Imán GEX × lado; Piso / Techo = los clave de Prueba.` : undefined}
+            piso={pruebaView?.ladder.pisos[0] ? { strike: pruebaView.ladder.pisos[0].strike, score: pruebaView.ladder.pisos[0].score } : null}
+            techo={pruebaView?.ladder.techos[0] ? { strike: pruebaView.ladder.techos[0].strike, score: pruebaView.ladder.techos[0].score } : null}
+            fallbackBars={pruebaView?.ladder.bars.map((b) => ({ strike: b.strike, net: b.net })) ?? []}
+            esLabel={labels.future ?? "/ES"}
+            mainLabel={labels.main}
+          />
+        ) : view.rows.length === 0 ? (
           <div className="wheel-empty">{levelsSrc} no devolvió contratos para {view.expiration}.</div>
         ) : (
           <VisionFuturaChart
@@ -1569,12 +1803,13 @@ export default function VisionFuturaTab() {
             dealerLevels={view.dealerLevels}
             expectedMove={view.expectedMove}
             conversion={view.conversion}
-            layers={ladder === "prueba"
+            layers={isPrueba
               // Vista Prueba: solo las capas de PRUEBA_LAYERS (con su interruptor); el resto apagado sin tocar lo guardado.
-              ? { ...(Object.fromEntries(LAYERS.map((l) => [l.key, PRUEBA_LAYERS.has(l.key) ? layers[l.key] : false])) as Record<LayerKey, boolean>), agresor_neto: layers.agresor_neto }
+              ? { ...(Object.fromEntries(LAYERS.map((l) => [l.key, (ladder === "prueba2" ? PRUEBA2_LAYERS : PRUEBA_LAYERS).has(l.key) ? layers[l.key] : false])) as Record<LayerKey, boolean>), agresor_neto: layers.agresor_neto, ...(pruebaAggSource === "vol" ? { volumen_delta: true } : {}) }
               : { ...layers, posicionamiento: ladder === "longshort", historial_ls: ladder === "gamma" ? false : layers.historial_ls }}
             gexBars={ladder === "gamma"}
-            netPos={netView}
+            netPos={netView ?? (pruebaBarSource === "usd" ? { period: "dia", bars: pruebaNetBars, stale: false } : null)}
+            pruebaMode={isPrueba}
             prueba={pruebaView?.chart ?? null}
             prevAggressor={tick ? replayPrevAgg : prevAgg}
             unusual={tick ? replayUnusual : liveUnusual}
@@ -1591,6 +1826,14 @@ export default function VisionFuturaTab() {
               // Sin volumen por contrato (tastytrade no lo manda): el panel cae al $ neto compras − ventas.
               // Atrasado en vivo → null = el agresor usa el $ compras/ventas (respaldo, nunca vacío).
               // Vista Prueba: el agresor sale del mismo flujo trade por trade (regla del Paso 1), en $.
+              // Si ese flujo está vacío o atrasado, el respaldo es el volumen por contrato, en la misma ventana.
+              if (pruebaLiveOn) {
+                if (pruebaAggSource !== "vol" || !vol) return null;
+                return {
+                  rows: volDeltaRows(vol.minutes, volToT, pruebaVolWin), minutes: vol.minutes, toT: volToT, spikes: [],
+                  windowLabel: pruebaWin === "1D" || pruebaVolWin == null ? volSpan : `últ. ${pruebaVolWin / 60} min`,
+                };
+              }
               if (pruebaView) return null;
               if (!vol || vol.minutes.size === 0 || !layers.volumen_delta || (volStale && !tick)) return null;
               // Repetición: solo si es el mismo día que trae tastytrade; hasta el paso elegido.
@@ -1655,6 +1898,7 @@ export default function VisionFuturaTab() {
         zoomMinutes={zoom}
         replayDate={tick && replay ? replay.date : null}
         untilSec={tick ? cursorSec : null}
+        hideTech={ladder === "prueba"}
       />
       </div>
 

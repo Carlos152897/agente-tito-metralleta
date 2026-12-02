@@ -5,10 +5,10 @@
 // Paso 1. El navegador la pide cada 15 s; los pisos/techos/imanes se arman allá con la gamma de la escalera.
 
 import { NextResponse } from "next/server";
-import { pruebaSupported } from "@/lib/visionFuturaInstruments";
+import { instrumentOf, pruebaSupported } from "@/lib/visionFuturaInstruments";
 import { loadPruebaFeed, loadSavedPruebaFeed, PRUEBA_DATA_TUNING } from "@/lib/visionFuturaPruebaData";
 import {
-  aggressorSide, cumulativeBounds, positionWindow, prepare, PRUEBA_WINDOWS, windowBounds,
+  aggressorSide, cumulativeBounds, hasAggressor, netContractsBy, positionWindow, prepare, PRUEBA_WINDOWS, windowBounds,
   type PruebaAgg, type PruebaResponse, type PruebaTrade, type PruebaUnit,
 } from "@/lib/visionFuturaPrueba";
 
@@ -41,8 +41,10 @@ function aggressorBy(trades: PruebaTrade[], cur: [number, number], prev: [number
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const inst = (url.searchParams.get("inst") ?? "SPX").toUpperCase();
-  // SPX, TSLA y acciones del buscador. NQ/QQQ/SPY y los modos noche todavía no.
-  if (!pruebaSupported(inst)) return NextResponse.json({ error: "La vista Prueba por ahora es solo SPX, TSLA y acciones." }, { status: 400 });
+  // SPX, SPY, NQ (NDX), QQQ, TSLA y acciones del buscador; los modos noche no.
+  if (!pruebaSupported(inst)) return NextResponse.json({ error: "La vista Prueba no está disponible en modo noche (MarketSnack no trae las opciones de CME)." }, { status: 400 });
+  // Símbolo de MarketSnack: NQ → NDX (sus NDXP), el resto igual.
+  const msSym = instrumentOf(inst).msTicker;
   const expQ = url.searchParams.get("exp");
   const exp = expQ && /^\d{4}-\d{2}-\d{2}$/.test(expQ) ? expQ : null;
   const wRaw = url.searchParams.get("w") ?? "15";
@@ -53,13 +55,14 @@ export async function GET(req: Request) {
     const rAt = Number(url.searchParams.get("at"));
     let feed;
     if (rDate && /^\d{4}-\d{2}-\d{2}$/.test(rDate) && rAt > 0) {
-      const saved = loadSavedPruebaFeed(inst, rDate, inst !== "SPX" && exp && exp >= rDate ? exp : rDate);
+      // SPX: siempre su 0DTE del día, como antes (no se toca).
+      const saved = loadSavedPruebaFeed(msSym, rDate, inst !== "SPX" && exp && exp >= rDate ? exp : rDate);
       if (!saved) return NextResponse.json({ error: `No hay flujo trade por trade guardado del ${rDate} (solo existe de los días en que la vista Prueba corrió).` }, { status: 404 });
       const asOf = Math.max(saved.open, Math.min(saved.close, rAt));
       feed = { ...saved, asOf, trades: saved.trades.filter((t) => t.t <= asOf) };
       feed.lastTradeT = feed.trades.at(-1)?.t ?? null;
     } else {
-      feed = await loadPruebaFeed(inst, Date.now(), inst === "SPX" ? null : exp);
+      feed = await loadPruebaFeed(msSym, Date.now(), inst === "SPX" ? null : exp);
     }
     const key = `${feed.inst}|${feed.date}|${feed.exp}|${feed.version}|${feed.trades.length}`;
     if (!prepCache || prepCache.key !== key) prepCache = { key, prep: prepare(feed.trades) };
@@ -72,12 +75,25 @@ export async function GET(req: Request) {
     const pb = cumulative ? cumulativeBounds(w, feed.asOf, feed.open) : bounds;
     const cur = positionWindow(prep, pb.cur[0], pb.cur[1], unit);
     const prev = positionWindow(prep, pb.prev[0], pb.prev[1], unit);
+    // Agresor: si la ventana quedó vacía (MarketSnack atrasado), la última ventana con trades, con su hora.
+    let agg = aggressorBy(feed.trades, bounds.cur, bounds.prev);
+    let aggAsOf = feed.asOf;
+    if (!hasAggressor(agg)) {
+      for (let i = feed.trades.length - 1; i >= 0; i--) {
+        const t = feed.trades[i];
+        if (t.t > feed.asOf || !aggressorSide(t.price, t.bid, t.ask)) continue;
+        const b = windowBounds(w, t.t, feed.open);
+        agg = aggressorBy(feed.trades, b.cur, b.prev);
+        aggAsOf = t.t;
+        break;
+      }
+    }
     const body: PruebaResponse = {
       inst, date: feed.date, window: w, unit, cumulative, asOf: feed.asOf,
       cur: [...cur.byStrike.values()], prev: [...prev.byStrike.values()],
       unclassified: cur.unclassified, classified: cur.classified,
       bySubagent: cur.bySubagent, prevBySubagent: prev.bySubagent, structures: cur.structures,
-      agg: aggressorBy(feed.trades, bounds.cur, bounds.prev),
+      agg, aggAsOf, sides5m: netContractsBy(feed.trades, feed.asOf, 5 * 60_000),
       bounds, coveredFrom: feed.coveredFrom, segmentsDone: feed.segmentsDone, segmentsTotal: feed.segmentsTotal,
       tradesTotal: feed.trades.length, lastTradeT: feed.lastTradeT, minPremium: PRUEBA_DATA_TUNING.minPremium,
       cookieExpired: feed.cookieExpired, error: feed.error,

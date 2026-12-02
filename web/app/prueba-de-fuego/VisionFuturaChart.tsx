@@ -31,7 +31,9 @@ import { BUCKETS, BUCKET_LABEL, fmtPrueba, type PruebaBar, type PruebaLadder, ty
 export interface PruebaChart {
   ladder: PruebaLadder;
   /** Agresor por strike con la regla del Paso 1 ($ de prima) y la ventana anterior. */
-  agg: Map<number, { buy: number; sell: number; prevBuy: number; prevSell: number }>;
+  agg: Map<number, { buy: number; sell: number; prevBuy: number; prevSell: number }> | null;
+  /** true = barras de RESPALDO (volumen neto del día), no la fórmula de Prueba. */
+  backup?: boolean;
   /** "15m", "1h", "1D"… */
   label: string;
   /** Medida de las barras: contratos o $ de delta. */
@@ -130,6 +132,8 @@ const CUM_NEG = "#fb7185";
 const GEXM_POS = "#60a5fa";
 /** Fila del Magneto en la columna de precios. */
 const MAGNETO_YELLOW = "#fde047";
+/** Magneto en la vista Prueba: gris (Carlos, 1-dic), para no confundirlo con el amarillo del techo clave. */
+const MAGNETO_PRUEBA = "#9ca3af";
 const GEXM_NEG = "#f87171";
 // Tono claro de cada lado = la parte que viene de PUTS (el fuerte = CALLS).
 const POS_UP_PUT = "#86efac";
@@ -228,6 +232,8 @@ interface Props {
   netPos?: { period: NetPeriod; bars: NetBar[]; stale: boolean } | null;
   /** Vista "Prueba": posicionamiento con la fórmula oficial (delta $, spreads, apertura). */
   prueba?: PruebaChart | null;
+  /** La vista elegida es Prueba (aunque sus datos falten): Magneto gris. */
+  pruebaMode?: boolean;
 }
 
 /** Barras de gamma: verde = GEX + (los dealers frenan), rojo = GEX − (los dealers aceleran). */
@@ -643,7 +649,8 @@ export default function VisionFuturaChart(rawProps: Props) {
   const split = (net: number) => ({ buy: Math.max(net, 0), sell: Math.max(-net, 0) });
   const sidesOf = (r: VisionStrikeRow) => {
     // Vista Prueba: agresor con la regla del Paso 1 (mismo flujo que el posicionamiento), en $ de prima.
-    if (props.prueba) {
+    // agg null = el agresor sale del respaldo (volumen delta o $).
+    if (props.prueba?.agg) {
       const a = props.prueba.agg.get(r.spx);
       return { buy: a?.buy ?? 0, sell: a?.sell ?? 0, prevBuy: a ? a.prevBuy : null, prevSell: a ? a.prevSell : null };
     }
@@ -733,8 +740,12 @@ export default function VisionFuturaChart(rawProps: Props) {
     };
     // Chip en la columna de etiquetas, igual que los demás imanes (Carlos, 12-nov: la etiqueta grande
     // sobre la gráfica tapaba el precio).
-    if (pos) addChip({ key: `gm-pos-${pos.strike}`, text: `Imán GEX + ${n2(pos.strike, 0)} · fuerza ${n2(pos.fuerza, 0)}${lado(pos)}`, color: GEXM_POS }, pos.strike);
-    if (neg) addChip({ key: `gm-neg-${neg.strike}`, text: `Imán GEX − ${n2(neg.strike, 0)} · fuerza ${n2(neg.fuerza, 0)}${lado(neg)}`, color: GEXM_NEG }, neg.strike);
+    // Strikes de 2.5 (TSLA/acciones) con su decimal y fuerza < 5 con un decimal; en SPX nunca aplica
+    // (strikes enteros y fuerza mínima 5) → se ve igual que siempre.
+    const sk = (v: number) => n2(v, Number.isInteger(v) ? 0 : 1);
+    const fz = (v: number) => n2(v, v < 5 ? 1 : 0);
+    if (pos) addChip({ key: `gm-pos-${pos.strike}`, text: `Imán GEX + ${sk(pos.strike)} · fuerza ${fz(pos.fuerza)}${lado(pos)}`, color: GEXM_POS }, pos.strike);
+    if (neg) addChip({ key: `gm-neg-${neg.strike}`, text: `Imán GEX − ${sk(neg.strike)} · fuerza ${fz(neg.fuerza)}${lado(neg)}`, color: GEXM_NEG }, neg.strike);
   }
   // Imanes de la vista Prueba: 🧲+ atrae (objetivos de débito / largos), 🧲− rechaza (piso/techo clave).
   if (props.prueba) {
@@ -893,10 +904,10 @@ export default function VisionFuturaChart(rawProps: Props) {
           const ry = TOP + i * ROW_H;
           const c = conv(r.spx);
           const isSpot = i === spotRowIdx;
-          // Vista Prueba: el Magneto queda como franja delgada (el amarillo sólido es del techo clave).
+          // Magneto: celda completa en todas las vistas; gris en Prueba. Si ahí también hay techo/piso
+          // clave, la celda se parte: Magneto a la izquierda, techo/piso a la derecha.
           const pm = props.prueba?.marks.get(r.spx);
-          const isMag = i === magnetoRowIdx && !props.prueba;
-          const magStripe = i === magnetoRowIdx && !!props.prueba;
+          const isMag = i === magnetoRowIdx;
           const solid = (pm?.techo?.rank === 1 && pm.techo.opacity >= 0.99) || (pm?.piso?.rank === 1 && pm.piso.opacity >= 0.99);
           const dark = isMag || solid;
           const tag = pm?.techo?.rank === 1 && pm?.piso?.rank === 1 ? "TECHO·PISO" : pm?.techo?.rank === 1 ? "TECHO" : pm?.piso?.rank === 1 ? "PISO" : null;
@@ -904,8 +915,10 @@ export default function VisionFuturaChart(rawProps: Props) {
           const markRect = (kind: "techo" | "piso", m: { rank: number; opacity: number }, half: "full" | "left" | "right") => {
             const color = kind === "techo" ? PRUEBA_TECHO : PRUEBA_PISO;
             const fo = (m.rank === 1 ? 1 : 0.35) * m.opacity;
-            const w = half === "full" ? cellW : cellW / 2;
-            const x0 = half === "right" ? 2 + cellW / 2 : 2;
+            const areaW = isMag ? cellW / 2 : cellW;
+            const areaX = isMag ? 2 + cellW / 2 : 2;
+            const w = half === "full" ? areaW : areaW / 2;
+            const x0 = half === "right" ? areaX + areaW / 2 : areaX;
             return (
               <rect key={kind} x={x0} y={ry + 1} width={w} height={ROW_H - 2} rx={3} fill={color}
                 style={{ fillOpacity: fo, strokeOpacity: m.opacity, transition: "fill-opacity 600ms ease, stroke-opacity 600ms ease" }}
@@ -917,14 +930,13 @@ export default function VisionFuturaChart(rawProps: Props) {
           return (
             <g key={r.spx}>
               <rect x={0} y={ry} width={width} height={ROW_H} fill={isSpot ? "rgba(47,107,255,0.14)" : i % 2 ? "rgba(255,255,255,0.015)" : "transparent"} />
-              {isMag && <rect x={2} y={ry + 1} width={LABEL_W - 6} height={ROW_H - 2} rx={3} fill={MAGNETO_YELLOW}><title>{`Magneto ${n2(magnetoLvl ?? r.spx, 0)}`}</title></rect>}
+              {isMag && <rect x={2} y={ry + 1} width={LABEL_W - 6} height={ROW_H - 2} rx={3} fill={props.pruebaMode ? MAGNETO_PRUEBA : MAGNETO_YELLOW}><title>{`Magneto ${n2(magnetoLvl ?? r.spx, 0)}`}</title></rect>}
               {pm?.techo && pm?.piso
                 ? <>{markRect("techo", pm.techo, "left")}{markRect("piso", pm.piso, "right")}</>
                 : pm?.techo ? markRect("techo", pm.techo, "full") : pm?.piso ? markRect("piso", pm.piso, "full") : null}
-              {magStripe && <rect x={2} y={ry + 1} width={4} height={ROW_H - 2} fill={MAGNETO_YELLOW}><title>{`Magneto ${n2(magnetoLvl ?? r.spx, 0)}`}</title></rect>}
-              <text x={magStripe ? 10 : 6} y={ry + rowMid + 14} fontSize={LBL_FONT} fill={dark ? "#1a1400" : isSpot ? "#f5f7fb" : "#9aa5c0"} fontWeight={isSpot || dark ? 700 : 400}>
+              <text x={6} y={ry + rowMid + 14} fontSize={LBL_FONT} fill={dark ? "#1a1400" : isSpot ? "#f5f7fb" : "#9aa5c0"} fontWeight={isSpot || dark ? 700 : 400}>
                 {n2(r.spx, 0)}
-                {tag ? <tspan dx={6} fontSize={9} fontWeight={800} fill={solid ? "#1a1400" : "#f5f7fb"}>{tag}</tspan> : (c.spy != null || c.es != null) && (
+                {tag ? <tspan dx={6} fontSize={9} fontWeight={800} fill={dark ? "#1a1400" : "#f5f7fb"}>{tag}</tspan> : (c.spy != null || c.es != null) && (
                   <tspan fill={dark ? "#3d3200" : "#6b7591"}>{c.spy != null ? ` · ${n2(c.spy, 1)}` : ""}{c.es != null ? ` · ${n2(c.es, 0)}` : ""}</tspan>
                 )}
               </text>
@@ -1059,7 +1071,7 @@ export default function VisionFuturaChart(rawProps: Props) {
               })}
               <text x={posX - 6} y={height - 24} fontSize={10} textAnchor="end" fill={PRUEBA_SHORT}>← CORTO / bajista</text>
               <text x={posX + 6} y={height - 24} fontSize={10} fill={PRUEBA_LONG}>LARGO / alcista →</text>
-              <text x={posX} y={height - 36} fontSize={10} textAnchor="middle" fill="#6b7591">Posicionamiento Prueba ({pr.label}) · {pr.unit === "contratos" ? "contratos" : "delta $"} × apertura · tenue = saliendo</text>
+              <text x={posX} y={height - 36} fontSize={10} textAnchor="middle" fill="#6b7591">{pr.backup ? `RESPALDO (${pr.label}) · contratos netos, no es la fórmula de Prueba` : `Posicionamiento Prueba (${pr.label}) · ${pr.unit === "contratos" ? "contratos" : "delta $"} × apertura · tenue = saliendo`}</text>
             </g>
           );
         })()}
@@ -1169,7 +1181,7 @@ export default function VisionFuturaChart(rawProps: Props) {
             return (
               <line key={`col-mg-${k}`} x1={plotL} x2={plotR} y1={y(mg.strike)} y2={y(mg.strike)}
                 stroke={k === "pos" ? SOFIA_POS : SOFIA_NEG} strokeWidth={2.5} opacity={0.95} style={{ pointerEvents: "none" }}>
-                <title>{`Imán Referencia ${k === "pos" ? "+" : "−"} ${n2(mg.strike, 0)} · fuerza ${colFuerza(mg.fuerza)} contratos netos abiertos del día`}</title>
+                <title>{`Imán Referencia ${k === "pos" ? "+" : "−"} ${n2(mg.strike, 0)} · fuerza ${colFuerza(mg.fuerza)} ${props.sofiaMagnets?.windowLabel === "sesión" ? "contratos netos de la sesión (compras − ventas)" : "contratos netos abiertos del día"}`}</title>
               </line>
             );
           })}

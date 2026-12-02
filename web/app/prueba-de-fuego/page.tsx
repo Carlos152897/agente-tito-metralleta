@@ -51,7 +51,7 @@ export default function PruebaDeFuegoPage() {
     // Al salir de VisionFutura se quita ?vf= del link (si no, al recargar volvería a VisionFutura).
     if (t !== "VISION_FUTURA") {
       const u = new URL(window.location.href);
-      if (u.searchParams.has("vf")) { u.searchParams.delete("vf"); window.history.replaceState(null, "", u); }
+      if (u.searchParams.has("vf") || u.searchParams.has("vista")) { u.searchParams.delete("vf"); u.searchParams.delete("vista"); window.history.replaceState(null, "", u); }
     }
   };
 

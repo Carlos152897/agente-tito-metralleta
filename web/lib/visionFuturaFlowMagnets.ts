@@ -219,23 +219,42 @@ export function aggressorSides(by: Map<number, StrikeMinute[]>, toT: number, win
 
 export function gexSideMagnets(
   gexRows: { strike: number; netGex: number }[], sides: Map<number, number>, spot: number,
-  o: { radius?: number; minGexM?: number; minSideContracts?: number } = {},
+  /**
+   * tieFrac (Prueba 2, Carlos 2-dic: "sí, desempata"): los strikes cuyo |GEX| está a ≤ tieFrac del mayor
+   * de su lado cuentan como empate y gana el MÁS CERCANO al precio (10:21–10:23 el + brincaba entre
+   * 7,405 ≈290M y 7,360 ≈293M; SofIA marcaba 7,405). Sin tieFrac = el mayor |GEX|, como siempre.
+   */
+  o: { radius?: number; minGexM?: number; minSideContracts?: number; tieFrac?: number } = {},
 ): FlowMagnets {
   const t = GEX_SIDE_MAGNET_TUNING;
   const radius = o.radius ?? t.radiusPts;
   const minG = o.minGexM ?? t.minGexM;
   const minS = o.minSideContracts ?? t.minSideContracts;
-  let pos: FlowMagnet | null = null;
-  let neg: FlowMagnet | null = null;
+  const tie = o.tieFrac ?? 0;
+  const posC: FlowMagnet[] = [];
+  const negC: FlowMagnet[] = [];
   for (const r of gexRows) {
     if (Math.abs(r.strike - spot) > radius) continue;
     const g = Math.abs(r.netGex) / 1e6;
     if (g < minG) continue;
     const side = sides.get(r.strike) ?? 0;
-    if (side >= minS && (!pos || g > pos.fuerza)) pos = { strike: r.strike, fuerza: g, lado: side };
-    if (side <= -minS && (!neg || g > neg.fuerza)) neg = { strike: r.strike, fuerza: g, lado: side };
+    if (side >= minS) posC.push({ strike: r.strike, fuerza: g, lado: side });
+    if (side <= -minS) negC.push({ strike: r.strike, fuerza: g, lado: side });
   }
-  return { pos, neg };
+  const pick = (c: FlowMagnet[]): FlowMagnet | null => {
+    if (!c.length) return null;
+    // Sin desempate (Prueba, Neto, Gamma…): exactamente lo de siempre, el primero con el mayor |GEX|.
+    if (!(tie > 0)) return c.reduce<FlowMagnet | null>((b, m) => (!b || m.fuerza > b.fuerza ? m : b), null);
+    const max = Math.max(...c.map((m) => m.fuerza));
+    let best: FlowMagnet | null = null;
+    for (const m of c) {
+      if (tie > 0 ? m.fuerza < max * (1 - tie) : m.fuerza < max) continue;
+      const d = Math.abs(m.strike - spot);
+      if (!best || d < Math.abs(best.strike - spot) || (d === Math.abs(best.strike - spot) && m.fuerza > best.fuerza)) best = m;
+    }
+    return best;
+  };
+  return { pos: pick(posC), neg: pick(negC) };
 }
 
 /**

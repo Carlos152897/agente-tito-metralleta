@@ -95,9 +95,13 @@ export const isNight = (cfg: InstrumentConfig | InstrumentId | string | null | u
 /** Ticker válido para el buscador: letras, números y punto, hasta 6 (sin "/", sin espacios). */
 export const isEquityTicker = (x: string | null | undefined): x is string => !!x && /^[A-Z][A-Z0-9.]{0,5}$/.test(x);
 
-/** Vista "Prueba" (flujo trade por trade): SPX, TSLA y acciones del buscador (no NQ/SPY/QQQ ni noche). */
+/**
+ * Vista "Prueba" (flujo trade por trade de MarketSnack): todo lo que tenga opciones en MarketSnack — SPX,
+ * SPY, NQ (NDX), QQQ, TSLA y acciones del buscador. Los modos noche (/ES, /NQ) no: son opciones de CME
+ * que MarketSnack no trae.
+ */
 export const pruebaSupported = (x: string): boolean =>
-  x === "SPX" || x === "TSLA" || (isEquityTicker(x) && !(x in INSTRUMENTS));
+  (x in INSTRUMENTS || isEquityTicker(x)) && instrumentOf(x).msTicker !== "";
 
 /** Configuración de una acción cualquiera: igual que TSLA con su propio ticker. */
 export function equityInstrument(ticker: string): InstrumentConfig {

@@ -104,6 +104,17 @@ describe("imán acumulado (todo el día) con tendencia", () => {
     const r = withMagnetTrend(by, { pos: null, neg: null }, [], 2400);
     expect(r).toEqual({ pos: null, neg: null });
   });
+  it("tieFrac: con |GEX| a ≤10 % gana el más cercano al precio (Prueba 2, 2-dic: SofIA + 7,405)", () => {
+    const sides = new Map([[7405, 114], [7360, 233], [7425, -247]]);
+    const gex = [{ strike: 7405, netGex: 290e6 }, { strike: 7360, netGex: -293e6 }, { strike: 7425, netGex: 280e6 }];
+    expect(gexSideMagnets(gex, sides, 7394).pos?.strike).toBe(7360);
+    const r = gexSideMagnets(gex, sides, 7394, { tieFrac: 0.1 });
+    expect(r.pos?.strike).toBe(7405);
+    expect(r.neg?.strike).toBe(7425);
+    // Fuera del 10 % no hay empate: gana el mayor aunque esté más lejos.
+    const lejos = gexSideMagnets([{ strike: 7405, netGex: 200e6 }, { strike: 7360, netGex: -293e6 }], sides, 7394, { tieFrac: 0.1 });
+    expect(lejos.pos?.strike).toBe(7360);
+  });
 });
 
 describe("imán GEX × lado (como la columna agresor de SofIA)", () => {

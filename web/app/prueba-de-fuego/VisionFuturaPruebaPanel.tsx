@@ -97,6 +97,8 @@ export default function VisionFuturaPruebaPanel(props: {
         <span>Actualizado {props.receivedAt ? hhmm(props.receivedAt, true) : "—"} NY{data.lastTradeT ? ` · último trade ${hhmm(data.lastTradeT, true)}` : ""}</span>
         {filling && <span style={{ color: "var(--amber-text)" }}>Cargando el día: {data.segmentsDone} de {data.segmentsTotal} tramos (completo desde {hhmm(data.coveredFrom)})</span>}
         {!filling && incomplete && <span style={{ color: "var(--amber-text)" }}>Ventana incompleta: hay datos desde {hhmm(data.coveredFrom)}</span>}
+        {data.error && !cookie && <span style={{ color: "var(--amber-text)" }}>Reintentando: {data.error}</span>}
+        {props.error && !cookie && <span style={{ color: "var(--amber-text)" }}>Último refresco falló: {props.error} (se conservan los datos anteriores)</span>}
         {quiet && <span style={{ color: "var(--amber-text)" }}>Sin trades nuevos desde {hhmm(data.lastTradeT!)}</span>}
       </div>
 

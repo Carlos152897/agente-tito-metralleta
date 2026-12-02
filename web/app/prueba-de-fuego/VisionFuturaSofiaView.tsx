@@ -1,0 +1,337 @@
+"use client";
+
+// Vista de la escalera de "Prueba 2" con el diseño de SofIA (Carlos, 2-dic-2026: "así quiero que se vea
+// Prueba 2", viendo su pantalla compartida en Zoom a las 10:54). Columnas, de izquierda a derecha:
+//  GEX (◀ − / + ▶, ★ en el mayor + y el mayor −) · /ES / SPX · precio del día (velas 1 min, 9:30–16:00)
+//  con la historia de Imán + / Imán − y, encima, el posicionamiento (◀ bajista morado / alcista verde ▶) ·
+//  qué se hizo más en el strike en la sesión (Compra call / Compra put / Venta call / Venta put) ·
+//  ◀ Ventas · ▲▼ vs 1 min · Compras ▶ · Contratos.
+// Datos de SofIA leídos de su pantalla (10:54–11:01): Ventas/Compras = contratos NETOS DE LA SESIÓN por strike
+// (al ask − al bid, calls + puts; gana un lado, el otro 0) y ▲▼ = contra hace 1 min; Imán + = strike con más
+// compras netas a ±50 pts, Imán − = más ventas netas; Contratos = contratos del día de la acción que domina.
+
+import { useMemo } from "react";
+import type { StrikeMinute } from "@/lib/visionFuturaVolumeDelta";
+import type { FlowMagnets, FlowMagnetSegment } from "@/lib/visionFuturaFlowMagnets";
+import type { CandleBar } from "./VisionFuturaChart";
+
+const C = {
+  panel: "#efeaf8",
+  grid: "rgba(120,100,170,0.10)",
+  text: "#2b2540",
+  muted: "#7a7194",
+  short: "#c8b6f0",
+  long: "#8fdcbc",
+  gexPos: "#3bb273",
+  gexNeg: "#e05656",
+  compra: "#3b6fe0",
+  venta: "#e04848",
+  imanNeg: "#f08a5d",
+  imanPos: "#3b82f6",
+  piso: "#8b7fd1",
+  techo: "#e0a030",
+  up: "#16a34a",
+  down: "#dc2626",
+  callTxt: "#1f9d5c",
+  putTxt: "#8a3fd1",
+};
+
+export type Accion = "Compra call" | "Compra put" | "Venta call" | "Venta put";
+
+/** Datos ya calculados por strike (vista Prueba: sus barras, su agresor y sus buckets). */
+export interface SofiaStrikeData {
+  /** Barra de posicionamiento (>0 largo verde, <0 corto morado). */
+  bar: number;
+  accion: Accion | null;
+  /** Tamaño de la acción dominante (columna Contratos). */
+  accionN: number;
+  /** Agresor: >0 compras, <0 ventas (columnas Compras / Ventas). */
+  neto: number;
+  /** El mismo agresor en la referencia anterior (flechas ▲▼). */
+  netoPrev: number;
+}
+const ACCION_COLOR: Record<Accion, string> = {
+  "Compra call": C.callTxt, "Venta put": C.callTxt, "Compra put": C.putTxt, "Venta call": C.putTxt,
+};
+
+export interface SofiaRow { strike: number; es: number | null; gex: number }
+
+interface Props {
+  rows: SofiaRow[];
+  candles: CandleBar[];
+  spot: number;
+  /** Segundos: fin del último minuto cerrado (en vivo = asOf del volumen; repetición = cursor). */
+  toT: number;
+  /** Segundos: apertura de la sesión (9:30 NY). */
+  sessionOpen: number;
+  minutes: Map<number, StrikeMinute[]> | null;
+  /** Ventas/Compras: volumen pesado por delta (perfil=delta de SofIA); null = contratos sin pesar. */
+  aggMinutes?: Map<number, StrikeMinute[]> | null;
+  magnets: { now: FlowMagnets; history: FlowMagnetSegment[] } | null;
+  piso: { strike: number; score: number } | null;
+  techo: { strike: number; score: number } | null;
+  /** Barras de respaldo (Prueba 2, contratos netos) si no hay volumen por minuto. */
+  fallbackBars: { strike: number; net: number }[];
+  esLabel: string;
+  mainLabel: string;
+  /** Vista Prueba: datos ya calculados por strike (si viene, no se usan `minutes`/`aggMinutes`). */
+  override?: Map<number, SofiaStrikeData> | null;
+  /** Formato de Ventas/Compras y de Contratos (Prueba: $ o contratos). */
+  fmtAgg?: (v: number) => string;
+  fmtCont?: (v: number) => string;
+  /** Encabezado de la columna de flechas ("▲▼ vs 1 min"). */
+  vsLabel?: string;
+  footnote?: string;
+  ariaLabel?: string;
+}
+
+const nf = (v: number) => Math.round(v).toLocaleString("en-US");
+function fmtGex(v: number): string {
+  const a = Math.abs(v), s = v < 0 ? "-" : "";
+  if (a >= 1e9) return `${s}${(a / 1e9).toFixed(2)} B`;
+  if (a >= 1e6) return `${s}${(a / 1e6).toFixed(2)} M`;
+  if (a >= 1e3) return `${s}${(a / 1e3).toFixed(2)} K`;
+  return `${s}${a.toFixed(0)}`;
+}
+const hhmm = (sec: number) => new Date(sec * 1000).toLocaleTimeString("es-MX", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hour12: false });
+const hhmmss = (sec: number) => new Date(sec * 1000).toLocaleTimeString("es-MX", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+
+export default function VisionFuturaSofiaView(p: Props) {
+  const calc = useMemo(() => {
+    const strikes = new Set(p.rows.map((r) => r.strike));
+    const dia = new Map<number, { cA: number; pA: number; cB: number; pB: number }>();
+    const neto1 = new Map<number, number>();
+    const neto0 = new Map<number, number>();
+    if (p.minutes) {
+      for (const [k, mins] of p.minutes) {
+        if (!strikes.has(k)) continue;
+        const d = { cA: 0, pA: 0, cB: 0, pB: 0 };
+        let a = 0, b = 0;
+        for (const m of mins) {
+          if (m.t >= p.toT || m.t < p.sessionOpen) continue;
+          d.cA += m.cA; d.pA += m.pA; d.cB += m.cB; d.pB += m.pB;
+          if (p.aggMinutes) continue;
+          // Neto de la SESIÓN hasta ahora (a) y hasta hace 1 min (b), como SofIA.
+          const n = m.cA + m.pA - (m.cB + m.pB);
+          a += n;
+          if (m.t < p.toT - 60) b += n;
+        }
+        // Con peso por delta: mismo neto de la sesión, con los contratos × |delta|.
+        for (const m of p.aggMinutes?.get(k) ?? []) {
+          if (m.t >= p.toT || m.t < p.sessionOpen) continue;
+          const n = m.cA + m.pA - (m.cB + m.pB);
+          a += n;
+          if (m.t < p.toT - 60) b += n;
+        }
+        dia.set(k, d);
+        neto1.set(k, a);
+        neto0.set(k, b);
+      }
+    }
+    const bars = new Map<number, number>();
+    const accionBy = new Map<number, { accion: Accion | null; n: number }>();
+    if (p.override) {
+      dia.clear(); neto1.clear(); neto0.clear();
+      for (const [k, d] of p.override) {
+        if (!strikes.has(k)) continue;
+        bars.set(k, d.bar); neto1.set(k, d.neto); neto0.set(k, d.netoPrev);
+        accionBy.set(k, { accion: d.accion, n: d.accionN });
+      }
+    } else if (p.minutes) for (const [k, d] of dia) bars.set(k, d.cA + d.pB - d.cB - d.pA);
+    else for (const b of p.fallbackBars) if (strikes.has(b.strike)) bars.set(b.strike, b.net);
+    for (const [k, d] of dia) {
+      let accion: Accion | null = null, n = 0;
+      const opts: [Accion, number][] = [["Compra call", d.cA], ["Compra put", d.pA], ["Venta call", d.cB], ["Venta put", d.pB]];
+      for (const [a, v] of opts) if (v > n) { accion = a; n = v; }
+      accionBy.set(k, { accion, n });
+    }
+    const maxBar = Math.max(1, ...[...bars.values()].map(Math.abs));
+    const maxAgg = Math.max(1, ...[...neto1.values()].map(Math.abs));
+    const maxGex = Math.max(1, ...p.rows.map((r) => Math.abs(r.gex)));
+    let starPos: number | null = null, starNeg: number | null = null;
+    for (const r of p.rows) {
+      if (r.gex > 0 && (starPos == null || r.gex > (p.rows.find((x) => x.strike === starPos)?.gex ?? 0))) starPos = r.strike;
+      if (r.gex < 0 && (starNeg == null || r.gex < (p.rows.find((x) => x.strike === starNeg)?.gex ?? 0))) starNeg = r.strike;
+    }
+    return { neto1, neto0, bars, accionBy, maxBar, maxAgg, maxGex, starPos, starNeg };
+  }, [p.rows, p.minutes, p.aggMinutes, p.toT, p.sessionOpen, p.fallbackBars, p.override]);
+  const fA = p.fmtAgg ?? nf;
+  const fC = p.fmtCont ?? nf;
+
+  // ── Geometría ──
+  const ROW = 21;
+  const HEAD = 26;
+  const FOOT = 22;
+  const W = 1240;
+  const X = {
+    gexL: 4, gexW: 118, gexAxis: 64,
+    strikeR: 228,
+    midL: 236, midR: 760,
+    lab: 770,
+    ventasR: 900,
+    vsC: 935,
+    comprasR: 1040,
+    arrow: 1058,
+    contR: 1232,
+  };
+  const n = p.rows.length;
+  const H = HEAD + n * ROW + FOOT;
+  const yOf = (strike: number) => {
+    // filas de mayor a menor; interpola entre filas para precios.
+    const rs = p.rows;
+    if (!rs.length) return HEAD;
+    const top = rs[0].strike, bot = rs[rs.length - 1].strike;
+    const t = top === bot ? 0 : (top - strike) / (top - bot);
+    return HEAD + ROW / 2 + t * (n - 1) * ROW;
+  };
+  const open = p.sessionOpen, close = p.sessionOpen + 390 * 60;
+  const xT = (sec: number) => X.midL + ((sec - open) / (close - open)) * (X.midR - X.midL);
+  const nowX = xT(Math.min(close, Math.max(open, p.toT)));
+  const barAxis = X.midL + (X.midR - X.midL) * 0.62;
+  const barMax = (X.midR - X.midL) * 0.36;
+
+  const candles = p.candles.filter((c) => c.time >= open && c.time <= close && c.time < p.toT + 60);
+  const cw = Math.max(1, ((X.midR - X.midL) / 390) * 0.7);
+  const inRange = (k: number) => n > 0 && k <= p.rows[0].strike + 1e-9 && k >= p.rows[n - 1].strike - 1e-9;
+
+  const segs = (p.magnets?.history ?? []).filter((s) => inRange(s.strike) && s.start < p.toT);
+  const stepPath = (kind: "pos" | "neg") => {
+    let d = "";
+    let prevEnd: number | null = null;
+    for (const s of segs.filter((x) => x.kind === kind).sort((a, b) => a.start - b.start)) {
+      const x0 = xT(Math.max(open, s.start)), x1 = xT(Math.min(p.toT, s.end + 60)), y = yOf(s.strike);
+      d += prevEnd != null && Math.abs(prevEnd - s.start) <= 60 ? `V${y.toFixed(1)}H${x1.toFixed(1)}` : `M${x0.toFixed(1)},${y.toFixed(1)}H${x1.toFixed(1)}`;
+      prevEnd = s.end + 60;
+    }
+    return d;
+  };
+  const imanPos = p.magnets?.now.pos ?? null;
+  const imanNeg = p.magnets?.now.neg ?? null;
+  const ticks = [0, 60, 120, 180, 240, 300, 360].map((m) => open + m * 60 + 30 * 60).filter((t) => t <= close);
+
+  const Chip = ({ x, y, txt, color }: { x: number; y: number; txt: string; color: string }) => {
+    const w = txt.length * 5.6 + 14;
+    return (
+      <g>
+        <rect x={x} y={y - 8} width={w} height={16} rx={8} fill="#fff" stroke={color} strokeWidth={1.2} />
+        <text x={x + w / 2} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={600} fill={color}>{txt}</text>
+      </g>
+    );
+  };
+
+  return (
+    <div style={{ background: "#f7f4fc", borderRadius: 12, padding: 8, overflowX: "hidden" }}>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", minWidth: 0, height: "auto", display: "block", fontFamily: "Inter, system-ui, sans-serif" }} role="img" aria-label={p.ariaLabel ?? "Escalera Prueba 2 estilo SofIA"}>
+        <rect x={0} y={HEAD - 2} width={W} height={n * ROW + 4} rx={10} fill={C.panel} />
+        {/* Encabezados */}
+        <g fontSize={10} fontWeight={600}>
+          <text x={X.gexL + 6} y={16} fill={C.text}><tspan fill={C.gexNeg}>◀ GEX −</tspan> · <tspan fill={C.gexPos}>GEX + ▶</tspan></text>
+          <text x={X.strikeR} y={16} textAnchor="end" fill={C.muted}>{p.esLabel} / {p.mainLabel}</text>
+          <text x={barAxis - 6} y={16} textAnchor="end" fill={C.putTxt}>◀ Posicionamiento bajista (short)</text>
+          <text x={barAxis + 6} y={16} fill={C.callTxt}>Posicionamiento alcista (long) ▶</text>
+          <text x={X.ventasR} y={16} textAnchor="end" fill={C.venta}>◀ Ventas</text>
+          <text x={X.vsC} y={16} textAnchor="middle" fill={C.text}>{p.vsLabel ?? "▲▼ vs 1 min"}</text>
+          <text x={X.comprasR} y={16} textAnchor="end" fill={C.compra}>Compras ▶</text>
+          <text x={X.contR} y={16} textAnchor="end" fill={C.text}>≡ Contratos</text>
+        </g>
+
+        {/* Filas */}
+        {p.rows.map((r, i) => {
+          const y = HEAD + i * ROW;
+          const cy = y + ROW / 2 + 3.5;
+          const gw = (Math.abs(r.gex) / calc.maxGex) * (X.gexW - X.gexAxis - 4);
+          const star = r.strike === calc.starPos || r.strike === calc.starNeg;
+          const ac = calc.accionBy.get(r.strike);
+          const accion = ac?.accion ?? null, accionN = ac?.n ?? 0;
+          const n1 = calc.neto1.get(r.strike) ?? 0;
+          const n0 = calc.neto0.get(r.strike) ?? 0;
+          const ventas = n1 < 0 ? -n1 : 0, compras = n1 > 0 ? n1 : 0;
+          const vPrev = n0 < 0 ? -n0 : 0, cPrev = n0 > 0 ? n0 : 0;
+          const arrow = (cur: number, prev: number) => (cur > prev ? "▲" : cur < prev ? "▼" : "=");
+          const arrowColor = (cur: number, prev: number, up: string) => (cur > prev ? up : cur < prev ? "#6b7280" : C.muted);
+          const bar = calc.bars.get(r.strike) ?? 0;
+          const bw = (Math.abs(bar) / calc.maxBar) * barMax;
+          const aggW = (Math.abs(n1) / calc.maxAgg) * 30;
+          const isImanNeg = imanNeg?.strike === r.strike, isImanPos = imanPos?.strike === r.strike;
+          return (
+            <g key={r.strike}>
+              <line x1={4} x2={W - 4} y1={y + ROW} y2={y + ROW} stroke={C.grid} />
+              {/* GEX */}
+              <line x1={X.gexAxis} x2={X.gexAxis} y1={y + 2} y2={y + ROW - 2} stroke="#b9b0d6" />
+              {r.gex !== 0 && (
+                <rect x={r.gex < 0 ? X.gexAxis - Math.min(gw, X.gexAxis - 8) : X.gexAxis} y={y + 5} width={r.gex < 0 ? Math.min(gw, X.gexAxis - 8) : gw} height={ROW - 10} rx={1.5} fill={r.gex < 0 ? C.gexNeg : C.gexPos} opacity={0.85} />
+              )}
+              {star && <rect x={X.gexL} y={y + 2} width={X.gexW} height={ROW - 4} rx={3} fill="none" stroke={r.gex > 0 ? "#e0b030" : C.gexNeg} strokeWidth={1.4} />}
+              <text x={r.gex < 0 ? X.gexAxis + 4 : X.gexL + 4} y={cy} fontSize={10} fill={C.text}>{star ? "★ " : ""}{r.gex ? fmtGex(r.gex) : ""}</text>
+              {/* Strike */}
+              <text x={X.strikeR} y={cy} textAnchor="end" fontSize={11} fill={C.text}>
+                {r.es != null ? nf(r.es) : "–"} / <tspan fontWeight={600}>{nf(r.strike)}</tspan>
+              </text>
+              {/* Posicionamiento */}
+              {bar !== 0 && <rect x={bar < 0 ? barAxis - bw : barAxis} y={y + 4} width={bw} height={ROW - 8} rx={2} fill={bar < 0 ? C.short : C.long} />}
+              {/* Acción dominante */}
+              <text x={X.lab} y={cy} fontSize={10.5} fontWeight={600} fill={accion ? ACCION_COLOR[accion] : C.muted}>{accion ?? "–"}</text>
+              {/* Ventas */}
+              <text x={X.ventasR - 46} y={cy} fontSize={10} fill={arrowColor(ventas, vPrev, C.down)}>{arrow(ventas, vPrev)}</text>
+              {isImanNeg && <rect x={X.ventasR - 34} y={y + 3} width={36} height={ROW - 6} rx={4} fill={C.venta} />}
+              <text x={X.ventasR} y={cy} textAnchor="end" fontSize={10.5} fontWeight={600} fill={isImanNeg ? "#fff" : C.text}>{fA(ventas)}</text>
+              {/* vs 1 min */}
+              <line x1={X.vsC} x2={X.vsC} y1={y + 2} y2={y + ROW - 2} stroke="#b9b0d6" />
+              {n1 !== 0 && <rect x={n1 < 0 ? X.vsC - aggW : X.vsC} y={y + 5} width={Math.max(2, aggW)} height={ROW - 10} rx={2} fill={n1 < 0 ? C.venta : C.compra} opacity={0.85} />}
+              {/* Compras */}
+              {isImanPos && <rect x={X.comprasR - 34} y={y + 3} width={36} height={ROW - 6} rx={4} fill={C.compra} />}
+              <text x={X.comprasR} y={cy} textAnchor="end" fontSize={10.5} fontWeight={600} fill={isImanPos ? "#fff" : C.text}>{fA(compras)}</text>
+              <text x={X.arrow} y={cy} fontSize={10} fill={arrowColor(compras, cPrev, C.compra)}>{arrow(compras, cPrev)}</text>
+              {/* Contratos */}
+              <text x={X.contR} y={cy} textAnchor="end" fontSize={10.5} fontWeight={600} fill={!accion ? C.muted : accion.startsWith("Compra") ? C.compra : C.venta}>{accion ? fC(accionN) : "–"}</text>
+            </g>
+          );
+        })}
+
+        {/* Precio: velas de 1 min */}
+        {candles.map((c) => {
+          const x = xT(c.time + 30);
+          const up = c.close >= c.open;
+          const y1 = yOf(Math.max(c.open, c.close)), y2 = yOf(Math.min(c.open, c.close));
+          return (
+            <g key={c.time}>
+              <line x1={x} x2={x} y1={yOf(c.high)} y2={yOf(c.low)} stroke={up ? C.up : C.down} strokeWidth={0.8} />
+              <rect x={x - cw / 2} y={y1} width={cw} height={Math.max(0.8, y2 - y1)} fill={up ? C.up : C.down} />
+            </g>
+          );
+        })}
+        {/* Historia de imanes */}
+        <path d={stepPath("neg")} fill="none" stroke={C.imanNeg} strokeWidth={1} opacity={0.75} />
+        <path d={stepPath("pos")} fill="none" stroke={C.imanPos} strokeWidth={1} opacity={0.6} />
+        {/* Ahora */}
+        <line x1={nowX} x2={nowX} y1={HEAD} y2={HEAD + n * ROW} stroke="#6b6290" strokeDasharray="2 3" />
+        {/* Spot */}
+        {inRange(p.spot) && (
+          <g>
+            <line x1={nowX} x2={X.midR + 2} y1={yOf(p.spot)} y2={yOf(p.spot)} stroke="#4b3fb0" strokeWidth={1.2} />
+            <Chip x={X.midR - 120} y={yOf(p.spot)} txt={`spot ${p.spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} color="#4b3fb0" />
+          </g>
+        )}
+        {/* Imanes, piso y techo de ahora */}
+        {imanNeg && inRange(imanNeg.strike) && <Chip x={nowX + 6} y={yOf(imanNeg.strike)} txt={`Imán − ${nf(imanNeg.strike)} · fuerza ${nf(imanNeg.fuerza)}`} color={C.venta} />}
+        {imanPos && inRange(imanPos.strike) && (
+          <g>
+            <line x1={nowX} x2={X.midR} y1={yOf(imanPos.strike)} y2={yOf(imanPos.strike)} stroke={C.imanPos} strokeWidth={1.2} />
+            <Chip x={X.midR - 150} y={yOf(imanPos.strike)} txt={`Imán + ${nf(imanPos.strike)} · fuerza ${nf(imanPos.fuerza)}`} color={C.imanPos} />
+          </g>
+        )}
+        {p.techo && inRange(p.techo.strike) && <Chip x={nowX + 6} y={yOf(p.techo.strike) - (imanNeg?.strike === p.techo.strike ? 16 : 0)} txt={`Techo ${nf(p.techo.strike)} · ${nf(p.techo.score)}`} color={C.techo} />}
+        {p.piso && inRange(p.piso.strike) && <Chip x={nowX + 6} y={yOf(p.piso.strike) + (imanPos?.strike === p.piso.strike ? 16 : 0)} txt={`Piso ${nf(p.piso.strike)} · ${nf(p.piso.score)}`} color={C.piso} />}
+
+        {/* Eje de tiempo */}
+        {ticks.map((t) => <text key={t} x={xT(t)} y={H - 6} textAnchor="middle" fontSize={10} fill={C.muted}>{hhmm(t)}</text>)}
+        <text x={nowX} y={H - 6} textAnchor="middle" fontSize={10} fontWeight={700} fill={C.text}>ahora {hhmmss(p.toT)}</text>
+      </svg>
+      <div style={{ fontSize: 11, color: C.muted, padding: "4px 6px 0" }}>
+        {p.footnote ?? <>Ventas / Compras = contratos netos de la sesión por strike × |delta| (al ask − al bid, calls + puts; gana un lado); ▲▼ = contra hace 1 min.
+        Imán + = más compras netas a ±50 pts del precio, Imán − = más ventas netas. Etiqueta y Contratos = lo que más se hizo en el strike en la sesión (azul compra, rojo venta).
+        Barras = calls compradas + puts vendidas (verde) contra puts compradas + calls vendidas (morado), del día.</>}
+      </div>
+    </div>
+  );
+}

@@ -72,9 +72,11 @@ interface Props {
   /** En "Repetir sesión": día y segundo hasta donde mostrar. */
   replayDate?: string | null;
   untilSec?: number | null;
+  /** Sin el "Vigía tecnológico" (vista Prueba; Carlos, 2-dic: "en Prueba sácame eso de vista tecnológica"). */
+  hideTech?: boolean;
 }
 
-export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, untilSec }: Props) {
+export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, untilSec, hideTech }: Props) {
   const [data, setData] = useState<ContextPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -118,7 +120,7 @@ export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, unti
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, flex: "0 0 360px", minWidth: 300 }}>
-      {data && win && (
+      {data && win && !hideTech && (
         <TechWatch data={data} win={win} until={until} index={index} measure={measure}
           setIndex={(i) => { setIndex(i); save("techIndex", i); }}
           setMeasure={(m) => { setMeasure(m); save("techMeasure", m); }} />
