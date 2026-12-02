@@ -386,8 +386,9 @@ export function positionWindow(prep: { structures: Structure[]; mids: number[] }
 
 // ───────────────────────── Intervalos ─────────────────────────
 
-export type PruebaWindow = 5 | 15 | 30 | 60 | "1D";
-export const PRUEBA_WINDOWS: PruebaWindow[] = [5, 15, 30, 60, "1D"];
+// 1 min agregado el 2-dic (Carlos: "en agresor dame la opción de 1 minuto también").
+export type PruebaWindow = 1 | 5 | 15 | 30 | 60 | "1D";
+export const PRUEBA_WINDOWS: PruebaWindow[] = [1, 5, 15, 30, 60, "1D"];
 export const windowLabel = (w: PruebaWindow) => (w === "1D" ? "1D" : w === 60 ? "1h" : `${w}m`);
 /** En 1D la "ventana anterior" es el día hasta hace 15 min (no hay otro día igual con qué comparar). */
 export const DAY_PREV_MS = 15 * 60_000;

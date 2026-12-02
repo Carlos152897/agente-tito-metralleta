@@ -109,6 +109,19 @@ const PRUEBA_EXTRA_PTS = 150;
  * interna"). Todo su código sigue; poner true para que vuelva el botón (y sea la vista por defecto).
  */
 const SHOW_LONGSHORT = false;
+/**
+ * Vista Prueba (Carlos, 2-dic: "ocúltame esto"): sin la fila "Niveles que se movieron" ni el panel de texto
+ * de Prueba (1. ¿Dónde hay más posicionamiento? … 5. Conflictos). El código sigue; true = vuelven.
+ */
+const SHOW_PRUEBA_TEXTO = true;
+/**
+ * Vista Prueba con TODO lo del 2-dic (Carlos, 2-dic 13:05: "para Prueba regrésame donde estaba todo antes
+ * de que cambiara todo lo de hoy"): escalera nueva estilo SofIA, Magneto amarillo + Γ total, panel
+ * VIX · SPY · QQQ claro pegado a la escalera, sin Vigía, etiqueta en la ventana del agresor y botón 1m.
+ * false = Prueba como estaba el 1-dic (gráfica de siempre). El código queda guardado; true = vuelve.
+ * Prueba 2 no depende de esto.
+ */
+const PRUEBA_DISENO_NUEVO = false;
 /** Vista Prueba (Carlos, 20-nov): solo estas capas (el resto se apaga en esa vista sin tocar lo guardado). */
 const PRUEBA_LAYERS = new Set<LayerKey>(["precio", "agresor", "iman_gex", "poc", "inusuales_ms", "volumen_delta"]);
 /** Prueba 2: capas de Prueba + Imán Referencia. En Prueba 2 el Imán Referencia es el neto del ÚLTIMO MINUTO
@@ -845,6 +858,9 @@ export default function VisionFuturaTab() {
       if (u.searchParams.has("vista")) { u.searchParams.delete("vista"); window.history.replaceState(null, "", u); }
     } catch { /* ignorar */ }
   };
+  useEffect(() => {
+    if (ladder === "prueba" && !PRUEBA_DISENO_NUEVO && pruebaWin === 1) setPruebaWin(15);
+  }, [ladder, pruebaWin]);
   const pickPruebaWin = (x: PruebaWindow) => {
     setPruebaWin(x);
     try { window.localStorage.setItem(KEY_PRUEBA_WIN, String(x)); } catch { /* ignorar */ }
@@ -1221,7 +1237,7 @@ export default function VisionFuturaTab() {
   // diseño"): mismos números de Prueba — sus barras (o el respaldo), su agresor de la ventana elegida y sus
   // buckets (Compra/Venta call/put). Solo cambia cómo se dibuja.
   const pruebaSofia = ((): { data: Map<number, SofiaStrikeData>; aggUsd: boolean } | null => {
-    if (ladder !== "prueba") return null;
+    if (ladder !== "prueba" || !PRUEBA_DISENO_NUEVO) return null;
     const out = new Map<number, SofiaStrikeData>();
     const get = (k: number) => {
       let d = out.get(k);
@@ -1624,7 +1640,7 @@ export default function VisionFuturaTab() {
             <div className="view-toggle" style={{ alignItems: "center" }}>
               {/* Carlos, 20-nov: las barras siempre son del día; estos botones solo eligen la ventana del agresor (y del ▲). */}
               <span style={{ fontSize: 12, color: "var(--muted)", padding: "0 6px" }} title="Las barras de posicionamiento siempre son el acumulado del día">Agresor:</span>
-              {PRUEBA_WINDOWS.map((x) => (
+              {PRUEBA_WINDOWS.filter((x) => x !== 1 || ladder !== "prueba" || PRUEBA_DISENO_NUEVO).map((x) => (
                 <button key={String(x)} className={pruebaWin === x ? "active" : ""} onClick={() => pickPruebaWin(x)} title={`Agresor de ${x === "1D" ? "todo el día" : `los últimos ${windowLabel(x)}`}. ▲ ENTRANDO / tenue = la barra creció o se cerró en ${x === "1D" ? "los últimos 15 min" : `los últimos ${windowLabel(x)}`}. Las barras siempre son el acumulado del día.`}>{x === "1D" ? "Día" : windowLabel(x)}</button>
               ))}
             </div>
@@ -1754,7 +1770,7 @@ export default function VisionFuturaTab() {
             </>}
           </div>
         )}
-        {changesToShow.length > 0 && (
+        {changesToShow.length > 0 && (ladder !== "prueba" || SHOW_PRUEBA_TEXTO) && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", fontSize: 12 }}>
             <span style={{ color: "var(--muted)", fontWeight: 600 }}>Niveles que se movieron:</span>
             {changesToShow.slice(0, 6).map((c) => (
@@ -1769,7 +1785,7 @@ export default function VisionFuturaTab() {
         {!tick && data.priceSeriesApprox && chartCandles.length === 0 && (
           <div style={{ fontSize: 12, color: "var(--amber-text)" }}>La línea de precio de hoy sale de {instrumentOf(inst).chartEtf ?? labels.etf} convertido a {labels.main} (MarketSnack no tiene la gráfica intradía del índice); el punto en vivo es el {labels.main} real.</div>
         )}
-        {ladder === "prueba" && (
+        {ladder === "prueba" && SHOW_PRUEBA_TEXTO && (
           <VisionFuturaPruebaPanel
             data={prueba?.data ?? null}
             ladder={pruebaView && !pruebaView.chart.backup ? pruebaView.ladder : null}
@@ -1780,7 +1796,7 @@ export default function VisionFuturaTab() {
             windowName={prueba ? windowLabel(prueba.data.window) : windowLabel(pruebaWin)}
           />
         )}
-        {(ladder === "prueba2" || ladder === "prueba") && view.rows.length > 0 ? (
+        {(ladder === "prueba2" || (ladder === "prueba" && PRUEBA_DISENO_NUEVO)) && view.rows.length > 0 ? (
           // Prueba 2 con el diseño de SofIA (Carlos, 2-dic: "así quiero que se vea Prueba 2"); Prueba con el
           // mismo diseño pero sus propios datos (pruebaSofia). En Prueba, el panel VIX · SPY · QQQ va pegado a
           // la derecha de la escalera, con su borde de arriba alineado al de la gráfica (Carlos, 2-dic:
@@ -1956,7 +1972,7 @@ export default function VisionFuturaTab() {
         </button>
         {showTable && view.rows.length > 0 && <Ladder rows={view.rows} spot={view.spot.spx} maxGex={maxGex} />}
       </div>
-      {!(ladder === "prueba" && view.rows.length > 0) && (
+      {!(ladder === "prueba" && PRUEBA_DISENO_NUEVO && view.rows.length > 0) && (
         <VisionFuturaContextPanel
           zoomMinutes={zoom}
           replayDate={tick && replay ? replay.date : null}
