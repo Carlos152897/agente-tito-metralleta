@@ -1984,6 +1984,9 @@ export default function VisionFuturaTab() {
       )}
       </div>
 
+      {/* Carlos 8-dic: en Prueba y Prueba 2 se ocultan Alertas con retest, Motor híbrido, Señal del dinero,
+          Alertas y órdenes, Spreads, Lottos al cierre y Verticales amiga (código intacto; las demás vistas los conservan). */}
+      {ladder !== "prueba" && ladder !== "prueba2" && (<>
       <VisionFuturaRetest
         day={retestDay}
         source={retestDay?.source ?? null}
@@ -2052,6 +2055,7 @@ export default function VisionFuturaTab() {
       )}
 
       {isSpx && <VisionFuturaAmiga replayDate={tick && replay ? replay.date : null} replayTickMs={tick ? tickMs : null} />}
+      </>)}
     </div>
     </FutureFirstContext.Provider>
     </VisionLabelsContext.Provider>

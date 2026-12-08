@@ -207,7 +207,11 @@ export default function VisionFuturaSofiaView(p: Props) {
       if (r.gex > 0 && (starPos == null || r.gex > (p.rows.find((x) => x.strike === starPos)?.gex ?? 0))) starPos = r.strike;
       if (r.gex < 0 && (starNeg == null || r.gex < (p.rows.find((x) => x.strike === starNeg)?.gex ?? 0))) starNeg = r.strike;
     }
-    return { neto1, neto0, bars, accionBy, maxBar, maxAgg, maxGex, starPos, starNeg };
+    // Top 3 por lado (Carlos 8-dic: "marca los gammas de mayor valor"): 1.º = ★ (dorado +, rojo −),
+    // 2.º y 3.º = recuadro verde (+) / rojo (−) alrededor del número.
+    const topPos = p.rows.filter((r) => r.gex > 0).sort((a, b) => b.gex - a.gex).slice(0, 3).map((r) => r.strike);
+    const topNeg = p.rows.filter((r) => r.gex < 0).sort((a, b) => a.gex - b.gex).slice(0, 3).map((r) => r.strike);
+    return { neto1, neto0, bars, accionBy, maxBar, maxAgg, maxGex, starPos, starNeg, topPos, topNeg };
   }, [p.rows, p.minutes, p.aggMinutes, p.toT, p.sessionOpen, p.fallbackBars, p.override, p.barras, p.contratosCaso]);
   const fA = p.fmtAgg ?? nf;
   const cp = { precio: true, agresor: true, imanes: true, poc: false, inusuales: false, volDelta: false, ...(p.capas ?? {}) };
@@ -384,8 +388,23 @@ export default function VisionFuturaSofiaView(p: Props) {
               {r.gex !== 0 && (
                 <rect x={r.gex < 0 ? X.gexAxis - Math.min(gw, X.gexAxis - 8) : X.gexAxis} y={y + 5} width={r.gex < 0 ? Math.min(gw, X.gexAxis - 8) : gw} height={ROW - 10} rx={1.5} fill={r.gex < 0 ? C.gexNeg : C.gexPos} opacity={0.85} />
               )}
-              {star && <rect x={X.gexL} y={y + 2} width={X.gexW} height={ROW - 4} rx={3} fill="none" stroke={r.gex > 0 ? "#e0b030" : C.gexNeg} strokeWidth={1.4} />}
-              <text x={r.gex < 0 ? X.gexAxis + 4 : X.gexL + 4} y={cy} fontSize={10} fill={C.text}>{star ? "★ " : ""}{r.gex ? fmtGex(r.gex) : ""}</text>
+              {(() => {
+                if (!r.gex) return null;
+                const txt = `${star ? "★" : ""}${fmtGex(r.gex)}`;
+                const tx = r.gex < 0 ? X.gexAxis + 4 : X.gexL + 4;
+                const top = r.gex > 0 ? calc.topPos.includes(r.strike) : calc.topNeg.includes(r.strike);
+                if (!top) return <text x={tx} y={cy} fontSize={10} fill={C.text}>{txt}</text>;
+                const tw = txt.length * 6.2 + 8;
+                const bx = Math.max(X.gexL, Math.min(tx - 4, X.gexW - tw));
+                const col = star ? (r.gex > 0 ? "#facc15" : "#f97066") : r.gex > 0 ? "#22c55e" : "#f97066";
+                const bg = star ? (r.gex > 0 ? "#3a3108" : "#3a1414") : r.gex > 0 ? "#0f3a24" : "#3a1414";
+                return (
+                  <g>
+                    <rect x={bx} y={y + 2} width={tw} height={ROW - 4} rx={4} fill={bg} stroke={col} strokeWidth={star ? 1.8 : 1.4} />
+                    <text x={bx + tw / 2} y={cy} textAnchor="middle" fontSize={10.5} fontWeight={700} fill={star ? col : "#e5e9f2"}>{txt}</text>
+                  </g>
+                );
+              })()}
               {(gexPos?.strike === r.strike || gexNeg?.strike === r.strike) && (
                 <text x={X.gexW + 2} y={cy} fontSize={11} fontWeight={700} fill={GEXL}>◆<title>{`Imán GEX × lado ${gexPos?.strike === r.strike ? "+" : "−"} ${nf(r.strike)}`}</title></text>
               )}
