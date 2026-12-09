@@ -23,6 +23,7 @@ import { hybridFromAlert, hybridFromMoney, resolveHybrid, type HybridDay } from 
 import { closeAt, openResult, stepOrder, type OrderInput, type OrderResult } from "./visionFuturaAlertOutcome";
 import { retestAlertFrom, runRetestDay, screenLevels, type RetestAlertIn, type RetestTrade } from "./visionFuturaRetest";
 import { liveSessionBars } from "./visionFuturaRetestStore";
+import { runPisoBreak, type PisoBreakView } from "./visionFuturaPisoBreakStore";
 
 const STATE_DIR = join(process.cwd(), "data", "vision-futura");
 /** Un archivo de estado por instrumento (SPX conserva el nombre original). */
@@ -173,6 +174,8 @@ export interface VisionFuturaCycle {
   hybrid: HybridDay;
   /** Motores Retest y v3 del día (null de noche o sin alertas). */
   retest: RetestLive | null;
+  /** "Ruptura de piso simple" (corto /MES, reglas del 8-dic): solo SPX; null en otros instrumentos. */
+  pisoBreak: PisoBreakView | null;
 }
 
 /** Cómo se opera cada lado según el instrumento (texto de la orden de las alertas). */
@@ -426,5 +429,8 @@ export async function runVisionFuturaCycle(now: Date, radius: number, instrument
     .slice(0, 4);
 
   const positions = { segments: state.positions?.segments ?? [], events: state.positions?.events ?? [] };
-  return { payload, alerts, watch, lottos, money, positions, hybrid: state.hybrid, retest: state.retest ?? null };
+  // Ruptura de piso simple: estado propio en data/vision-futura/piso (no toca las alertas de scalp).
+  // Solo con el vencimiento del día (otro vencimiento cambia pisos y gamma).
+  const pisoBreak = isNightInst || expIndex !== 0 ? null : await runPisoBreak(payload, now, marketDateStr(now));
+  return { payload, alerts, watch, lottos, money, positions, hybrid: state.hybrid, retest: state.retest ?? null, pisoBreak };
 }

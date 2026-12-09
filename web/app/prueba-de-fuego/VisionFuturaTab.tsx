@@ -15,6 +15,8 @@ import VisionFuturaMoney from "./VisionFuturaMoney";
 import VisionFuturaReplayBar, { ReplayMiniControls } from "./VisionFuturaReplayBar";
 import VisionFuturaPremarket from "./VisionFuturaPremarket";
 import VisionFuturaPositionLog from "./VisionFuturaPositionLog";
+import VisionFuturaPisoBreak from "./VisionFuturaPisoBreak";
+import type { PisoBreakView } from "@/lib/visionFuturaPisoBreakStore";
 import VisionFuturaTickerSearch from "./VisionFuturaTickerSearch";
 import VisionFuturaHybrid from "./VisionFuturaHybrid";
 import VisionFuturaRetest from "./VisionFuturaRetest";
@@ -181,6 +183,8 @@ interface VisionData extends VisionFuturaReport {
   hybrid?: HybridDay;
   /** Motores Retest y v3 (solo en vivo; en la repetición se calculan con las velas de 1 min). */
   retest?: RetestLive | null;
+  /** Ruptura de piso simple (corto /MES): solo SPX en vivo. */
+  pisoBreak?: PisoBreakView | null;
 }
 
 const KIND_COLOR: Record<KeyLevelKind, string> = {
@@ -1964,6 +1968,8 @@ export default function VisionFuturaTab() {
           />
         )}
         <VisionFuturaPositionLog positions={positionsView} />
+        {/* Ruptura de piso simple (Carlos, 9-dic: "debajo de cambios de posicionamiento de hoy", solo Prueba y Prueba 2). */}
+        {isPrueba && !tick && data?.pisoBreak && <VisionFuturaPisoBreak data={data.pisoBreak} />}
         <div style={{ fontSize: 12, color: "var(--faint)" }}>
           Posicionamiento (en medio de la gráfica, debajo de las velas): verde → se posicionan para arriba (compra de calls + venta de puts); morado ← para abajo (venta de calls + compra de puts).
           Agresor: ← lo vendido pegando al bid, compras → lo comprado pegando al ask; ▲▼ = cambio contra el refresco anterior.
