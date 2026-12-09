@@ -92,6 +92,8 @@ interface Props {
   ariaLabel?: string;
   /** Strike del Magneto: su celda de strike va pintada de amarillo relleno (vista Prueba). */
   magneto?: number | null;
+  /** Nivel real del Magneto (Carlos, 9-dic: "no veo el Magneto"): etiqueta "Magneto X" en la escalera; si queda fuera, en la orilla con flecha. */
+  magnetoNivel?: number | null;
   /** Gamma total (GEX neto) en un recuadro arriba de la columna de GEX (vista Prueba). */
   gammaTotal?: number | null;
   /** Interruptores de capas (Carlos, 2-dic: "cuando active los switches como POC, volumen… deben ponerse en la gráfica"). */
@@ -302,6 +304,12 @@ export default function VisionFuturaSofiaView(p: Props) {
     if (p.techo && !p.nivelesEnCelda) add("tch", nowX + 6, p.techo.strike, `Techo ${nf(p.techo.strike)} · ${nf(p.techo.score)}`, C.techo);
     if (p.piso && !p.nivelesEnCelda) add("pis", nowX + 6, p.piso.strike, `Piso ${nf(p.piso.strike)} · ${nf(p.piso.score)}`, C.piso);
     if (cp.poc && p.poc != null) add("poc", X.midL + 4, p.poc, `POC ${nf(p.poc)}`, "#f97316");
+    if (p.magnetoNivel != null && n > 0) {
+      const m = p.magnetoNivel;
+      const above = m > p.rows[0].strike + 1e-9, below = m < p.rows[n - 1].strike - 1e-9;
+      const y0 = above ? HEAD + 8 : below ? HEAD + n * ROW - 8 : yOf(m);
+      want.unshift({ key: "mag", x: X.midL + 4, y0, txt: `${above ? "↑ " : below ? "↓ " : ""}Magneto ${nf(m)}`, color: "#fde047" });
+    }
     const placed: Ch[] = [];
     const top = HEAD + 8, bot = HEAD + n * ROW - 8;
     const hits = (a: { x: number; w: number; y: number }) => placed.some((b) => a.x < b.x + b.w + 3 && b.x < a.x + a.w + 3 && Math.abs(a.y - b.y) < 17);

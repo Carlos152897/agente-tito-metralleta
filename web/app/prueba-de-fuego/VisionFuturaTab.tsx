@@ -402,7 +402,10 @@ function pesoDeltaCached(by: Map<number, StrikeMinute[]>, exp: string, candles: 
 function magnetoStrike(levels: { kind: string; spx: number }[] | undefined, strikes: number[]): number | null {
   const m = levels?.find((k) => k.kind === "magneto")?.spx;
   if (m == null || !strikes.length) return null;
-  return strikes.reduce((b, k) => (Math.abs(k - m) < Math.abs(b - m) ? k : b), strikes[0]);
+  const k = strikes.reduce((b, x) => (Math.abs(x - m) < Math.abs(b - m) ? x : b), strikes[0]);
+  // Fuera de la escalera no se pinta la fila de la orilla (la etiqueta "↑/↓ Magneto" lo avisa).
+  const step = strikes.length > 1 ? Math.abs(strikes[1] - strikes[0]) : 5;
+  return Math.abs(k - m) <= step / 2 + 1e-9 ? k : null;
 }
 /** Acciones abiertas con el buscador (las más recientes primero). */
 const KEY_RECENT = "visionary.visionFutura.recientes";
@@ -1831,6 +1834,7 @@ export default function VisionFuturaTab() {
             // Prueba 2 también (Carlos, 2-dic 14:20: "pondremos el Magneto del SPX amarillo y encima de la columna
             // del GEX el gamma total").
             magneto={ladder === "prueba" || ladder === "prueba2" ? magnetoStrike(view.keyLevels, view.rows.map((r) => r.spx)) : null}
+            magnetoNivel={ladder === "prueba" || ladder === "prueba2" ? view.keyLevels.find((k) => k.kind === "magneto")?.spx ?? null : null}
             gammaTotal={ladder === "prueba" || ladder === "prueba2" ? view.netGex ?? null : null}
             gexLado={ladder === "prueba2" && layers.iman_gex ? gexMagnets : null}
             nivelesEnCelda={ladder === "prueba2" || ladder === "prueba"}
