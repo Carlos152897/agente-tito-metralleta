@@ -16,6 +16,8 @@ import VisionFuturaReplayBar, { ReplayMiniControls } from "./VisionFuturaReplayB
 import VisionFuturaPremarket from "./VisionFuturaPremarket";
 import VisionFuturaPositionLog from "./VisionFuturaPositionLog";
 import VisionFuturaPisoBreak from "./VisionFuturaPisoBreak";
+import VisionFuturaMarketMakers from "./VisionFuturaMarketMakers";
+import { PRUEBA3_CONTRATOS, PRUEBA3_DEFAULT, PRUEBA3_PREMIUMS, type Prueba3Filtros, type Prueba3Conteo, type PosicionMM } from "@/lib/visionFuturaPrueba3";
 import type { PisoBreakView } from "@/lib/visionFuturaPisoBreakStore";
 import VisionFuturaTickerSearch from "./VisionFuturaTickerSearch";
 import VisionFuturaHybrid from "./VisionFuturaHybrid";
@@ -101,7 +103,8 @@ const KEY_ZOOM = "visionary.visionFutura.zoom";
 const KEY_FIT = "visionary.visionFutura.fitHeight";
 /** Vista de la escalera (Carlos, 10-nov): "Long/Short" = barras de posicionamiento siempre prendidas;
  *  "Gamma" = barras de GEX neto por strike en su lugar, con todo lo demás pero sin el posicionamiento. */
-type LadderMode = "longshort" | "gamma" | "neto" | "prueba" | "prueba2";
+type LadderMode = "longshort" | "gamma" | "neto" | "prueba" | "prueba2" | "prueba3";
+const KEY_P3_FILTROS = "visionary.visionFutura.prueba3Filtros";
 const KEY_PRUEBA_WIN = "visionary.visionFutura.pruebaWin";
 const KEY_PRUEBA_UNIT = "visionary.visionFutura.pruebaUnit";
 /** Vista Prueba: la escalera se amplía hasta ±N pts de SPX (× escala) para mostrar posicionamiento lejano. */
@@ -423,7 +426,19 @@ export default function VisionFuturaTab() {
   const [radius, setRadius] = useState<number>(60);
   const [ladder, setLadder] = useState<LadderMode>(SHOW_LONGSHORT ? "longshort" : "prueba");
   // "Prueba 2" (Carlos, 2-dic-2026): MISMA escalera que Prueba (velas, Magneto…), barras/agresor de /api/vision-futura/prueba2.
-  const isPrueba = ladder === "prueba" || ladder === "prueba2";
+  const isPrueba = ladder === "prueba" || ladder === "prueba2" || ladder === "prueba3";
+  /** Prueba 3 (9-dic) es Prueba 2 con el flujo filtrado: misma escalera y reglas, solo cambia la fuente. */
+  const isP2 = ladder === "prueba2" || ladder === "prueba3";
+  // Filtros de Prueba 3 (se guardan en este navegador).
+  const [p3, setP3] = useState<Prueba3Filtros>(PRUEBA3_DEFAULT);
+  useEffect(() => {
+    try { const v = JSON.parse(window.localStorage.getItem(KEY_P3_FILTROS) ?? "null"); if (v && typeof v === "object") setP3({ ...PRUEBA3_DEFAULT, ...v }); } catch { /* sin storage */ }
+  }, []);
+  const saveP3 = (f: Prueba3Filtros) => {
+    setP3(f);
+    try { window.localStorage.setItem(KEY_P3_FILTROS, JSON.stringify(f)); } catch { /* sin storage */ }
+  };
+  const p3Qs = `&min=${p3.minPremium}&ctos=${p3.minContratos}&ap=${p3.soloAperturas ? 1 : 0}&sp=${p3.sinSpreads ? 1 : 0}`;
   const [inst, setInst] = useState<InstrumentId>("SPX");
   const [recientes, setRecientes] = useState<string[]>(["TSLA"]);
   const [expIdx, setExpIdx] = useState(0);
@@ -522,8 +537,9 @@ export default function VisionFuturaTab() {
       if (window.localStorage.getItem(KEY_FIT) === "1") setFitHeight(true);
       const savedLadder = window.localStorage.getItem(KEY_LADDER);
       // Prueba 2 vive en su propia pestaña del navegador (?vista=prueba2); no se restaura desde lo guardado.
-      if (new URLSearchParams(window.location.search).get("vista") === "prueba2") {
-        setLadder("prueba2");
+      const vistaQ = new URLSearchParams(window.location.search).get("vista");
+      if (vistaQ === "prueba2" || vistaQ === "prueba3") {
+        setLadder(vistaQ);
         // Imán GEX × lado e Imán Referencia prendidos de entrada en la pestaña de Prueba 2; sus chips los apagan.
         setLayers((prev) => ({ ...prev, iman_gex: true, imanes_sofia: true }));
       }
@@ -545,7 +561,7 @@ export default function VisionFuturaTab() {
   const pruebaReplayDate = mode === "repeticion" ? replay?.date ?? null : null;
   const pruebaExp = mode === "repeticion" ? replay?.expiration || replay?.date || null : data?.expiration ?? null;
   // Los datos son de ESTE activo/vencimiento/modo; los de otro no se pintan mientras llega lo nuevo.
-  const pruebaKey = `${ladder === "prueba2" ? "p2" : "p1"}|${inst}|${mode}|${inst === "SPX" ? "" : pruebaExp ?? ""}|${pruebaReplayDate ?? ""}`;
+  const pruebaKey = `${ladder === "prueba3" ? `p3:${p3Qs}` : isP2 ? "p2" : "p1"}|${inst}|${mode}|${inst === "SPX" ? "" : pruebaExp ?? ""}|${pruebaReplayDate ?? ""}`;
   const prueba = pruebaState?.key === pruebaKey ? pruebaState : null;
   useEffect(() => {
     if (!isPrueba || !pruebaSupported(inst)) return;
@@ -561,7 +577,7 @@ export default function VisionFuturaTab() {
       busy = true;
       setPruebaLoading(true);
       try {
-        const res = await fetch(`/api/vision-futura/${ladder === "prueba2" ? "prueba2" : "prueba"}?inst=${encodeURIComponent(inst)}&w=${pruebaWin}&u=${pruebaUnit}${replayQs}${expQs}`, { cache: "no-store", signal: AbortSignal.timeout(30_000) });
+        const res = await fetch(`/api/vision-futura/${ladder === "prueba3" ? "prueba3" : isP2 ? "prueba2" : "prueba"}?inst=${encodeURIComponent(inst)}&w=${pruebaWin}&u=${pruebaUnit}${replayQs}${expQs}${ladder === "prueba3" ? p3Qs : ""}`, { cache: "no-store", signal: AbortSignal.timeout(30_000) });
         const json = await res.json();
         if (!alive) return;
         // Un 200 puede traer `error` (falló UN tramo en segundo plano) junto con datos buenos: esos se
@@ -849,16 +865,16 @@ export default function VisionFuturaTab() {
   const pickLadder = (m: LadderMode) => {
     // Prueba 2 (Carlos, 2-dic): se abre en OTRA pestaña del navegador con el mismo instrumento; si el
     // navegador bloquea la ventana, se abre aquí. En esa pestaña, elegir otra vista quita ?vista=.
-    if (m === "prueba2") {
-      if (ladder === "prueba2") return;
+    if (m === "prueba2" || m === "prueba3") {
+      if (ladder === m) return;
       let win: Window | null = null;
       try {
         const u = new URL(window.location.href);
         u.searchParams.set("vf", inst);
-        u.searchParams.set("vista", "prueba2");
+        u.searchParams.set("vista", m);
         win = window.open(u.toString(), "_blank");
       } catch { /* ignorar */ }
-      if (!win) setLadder("prueba2");
+      if (!win) setLadder(m);
       return;
     }
     setLadder(m);
@@ -1333,7 +1349,7 @@ export default function VisionFuturaTab() {
   // abiertas (solo cuenta lo que pasa del OI de apertura). Motor: lib/visionFuturaOpenMagnets.ts.
   // Prueba 2 (Carlos, 2-dic: "prueba por delta"): compras/ventas pesadas por |delta| de cada minuto, como el
   // `perfil=delta` de SofIA. Se usan para el Imán Referencia y las columnas Ventas/Compras de la vista SofIA.
-  const deltaMinutes = ladder === "prueba2" && vol && !isNightInst
+  const deltaMinutes = isP2 && vol && !isNightInst
     ? pesoDeltaCached(vol.minutes, data.expiration ?? "", chartCandles, view.spot.spx) : null;
   const sofiaMinutes = deltaMinutes ? swapPutSides(deltaMinutes) : null;
   const sofiaMagnets = (() => {
@@ -1345,7 +1361,22 @@ export default function VisionFuturaTab() {
     // Zoom 10:59 → 11:01: su Imán + 7,380 (556 → 542) = su columna Compras de 7,380, que es el NETO DE LA
     // SESIÓN (no del último minuto; "▲▼ vs 1 min" solo es la flecha). Radio ±50: tomó 7,360 a 43 pts y dejó
     // fuera 7,350 a 53 pts con más ventas.
-    if (ladder === "prueba2") return magnetsFor(layers.imanes_sofia, { ...SOFIA_MAGNET_TUNING, windowSec: 86_400, radiusPts: 50 }, "sesión", sofiaMinutes ?? undefined);
+    // Prueba 3 (Carlos, 9-dic: "haz lo mismo con imanes + −"): neto compras − ventas del DÍA del dinero grande
+    // filtrado (contratos, agresor estricto) a ±50 pts: Imán + = más compras netas, Imán − = más ventas netas.
+    if (ladder === "prueba3") {
+      if (!layers.imanes_sofia) return null;
+      const sd = (prueba?.data as (PruebaResponse & { prueba3?: { sidesDia?: [number, number][] } }) | undefined)?.prueba3?.sidesDia;
+      if (!sd) return null;
+      const spotNow = view.spot.spx;
+      const near = sd.filter(([k]) => Math.abs(k - spotNow) <= 50 * scale);
+      const best = (sign: 1 | -1) => near.filter(([, v]) => v * sign > 0).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
+      const bp = best(1), bn = best(-1);
+      return {
+        now: { pos: bp ? { strike: bp[0], fuerza: Math.round(bp[1]) } : null, neg: bn ? { strike: bn[0], fuerza: Math.round(-bn[1]) } : null },
+        history: [], windowLabel: "sesión · solo dinero grande",
+      };
+    }
+    if (isP2) return magnetsFor(layers.imanes_sofia, { ...SOFIA_MAGNET_TUNING, windowSec: 86_400, radiusPts: 50 }, "sesión", sofiaMinutes ?? undefined);
     if (!vol || !layers.imanes_sofia || isNightInst) return null;
     const volDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(vol.sessionOpen * 1000));
     if (tick && replay?.date !== volDate) return null;
@@ -1379,9 +1410,14 @@ export default function VisionFuturaTab() {
     // Prueba 2 (Carlos, 2-dic 10:21): el lado sale PRIMERO del flujo estricto ask/bid de 5 min de Prueba 2.
     // Comparado con SofIA (− 7,425 / + 7,405): con este lado coinciden los dos; con las velas de volumen
     // el + caía en 7,360.
-    if (ladder === "prueba2" && prueba && now - prueba.at < 60_000) {
+    if (isP2 && prueba && now - prueba.at < 60_000) {
       const m = new Map(prueba.data.sides5m ?? []);
       if (some(m)) return keep(m, "prueba");
+    }
+    // Prueba 3: el lado solo puede salir del dinero grande filtrado (sin caer al volumen completo).
+    if (ladder === "prueba3") {
+      const last3 = gexSidesRef.current;
+      return last3 && last3.key === key && now - last3.at < 5 * 60_000 ? { sides: last3.sides, source: "anterior", at: last3.at } : null;
     }
     const volSides = vol ? aggressorSides(vol.minutes, vol.asOfT, GEX_SIDE_MAGNET_TUNING.windowSec) : null;
     if (volSides && !volStale && some(volSides)) return keep(volSides, "vol");
@@ -1431,7 +1467,7 @@ export default function VisionFuturaTab() {
       minGexM: isSpxLike ? undefined : Math.min(GEX_SIDE_MAGNET_TUNING.minGexM, maxGexM * 0.05),
       minSideContracts: inst === "NQ" ? GEX_SIDE_MAGNET_TUNING.minSideContractsThin : GEX_SIDE_MAGNET_TUNING.minSideContracts,
       // Prueba 2: empate a ≤10 % de GEX → el más cercano al precio (Carlos, 2-dic).
-      tieFrac: ladder === "prueba2" ? 0.1 : undefined,
+      tieFrac: isP2 ? 0.1 : undefined,
     });
   })();
 
@@ -1486,7 +1522,7 @@ export default function VisionFuturaTab() {
           // Respaldos activos (Carlos, 2-nov-2026: "siempre que haya un fallo quiero que siempre haya respaldo").
           const list = [
             ...(view.backups ?? []),
-            ...(gexSides?.source === "prueba" && ladder !== "prueba2" ? ["Lado del Imán GEX: flujo trade por trade de MarketSnack, 5 min (sin velas de volumen)"] : []),
+            ...(gexSides?.source === "prueba" && !isP2 ? ["Lado del Imán GEX: flujo trade por trade de MarketSnack, 5 min (sin velas de volumen)"] : []),
             ...(gexSides?.source === "anterior" ? [`Lado del Imán GEX: último dato, de las ${timeNy(new Date(gexSides.at).toISOString())} NY`] : []),
             ...(pruebaBarSource === "vol" ? [`Barras de Prueba: contratos netos ${volSpan}, de ${vol?.source === "marketsnack" ? "MarketSnack (5 min)" : "tastytrade"} (sin flujo trade por trade; no marca pisos ni techos)`] : []),
             ...(pruebaBarSource === "usd" ? ["Barras de Prueba: $ neto del día (sin flujo trade por trade ni volumen por contrato)"] : []),
@@ -1555,11 +1591,11 @@ export default function VisionFuturaTab() {
         <VisionFuturaPremarket inst={inst as "SPX" | "SPY" | "NQ" | "QQQ" | "TSLA"} livePrice={view.spot.spx} marketOpen={view.marketOpen} futLabel={labels.future}
           // Prueba 2 (Carlos, 2-dic 14:20: "solo quiero el pre-mercado rango… solo esto"): sin gráfica de la noche,
           // posiciones importantes, escenarios ni historial.
-          soloRango={ladder === "prueba2" || (ladder === "prueba" && PRUEBA_DISENO_NUEVO)} />
+          soloRango={isP2 || (ladder === "prueba" && PRUEBA_DISENO_NUEVO)} />
       )}
 
       {/* Prueba 2 (Carlos, 2-dic: "no quiero esto"): sin "Niveles clave" ni "Dónde están los dealers". */}
-      {ladder !== "prueba2" && !(ladder === "prueba" && PRUEBA_DISENO_NUEVO) && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: "var(--space-md)" }}>
+      {!isP2 && !(ladder === "prueba" && PRUEBA_DISENO_NUEVO) && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 460px), 1fr))", gap: "var(--space-md)" }}>
         <div className="card" style={{ gap: 10 }}>
           <h4 style={{ margin: 0 }}>Niveles clave (GEX real de {levelsSrc})</h4>
           <div style={{ overflowX: "auto" }}>
@@ -1636,7 +1672,22 @@ export default function VisionFuturaTab() {
             <button className={ladder === "neto" ? "active" : ""} onClick={() => pickLadder("neto")} title="Una barra neta por strike del periodo: verde → Long (calls compradas + puts vendidas), morada ← Short; tenue = poco dinero">Neto</button>
             <button className={ladder === "prueba" ? "active" : ""} onClick={() => pickLadder("prueba")} title="Fórmula oficial sobre el flujo trade por trade: delta $ × apertura, spreads en su strike vendido; verde → LARGO, roja ← CORTO; pisos celestes y techos amarillos">Prueba</button>
             <button className={ladder === "prueba2" ? "active" : ""} onClick={() => pickLadder("prueba2")} title="Prueba 2: la misma escalera de Prueba (velas, Magneto, pisos/techos) con barras y agresor estrictos: solo trades en el ask (compra) o en el bid (venta), los del medio se ignoran; contratos netos sin agrupar spreads">Prueba 2</button>
+            <button className={ladder === "prueba3" ? "active" : ""} onClick={() => pickLadder("prueba3")} title="Prueba 3: solo el dinero grande y lo que queda en manos de los market makers. Misma escalera que Prueba 2, pero sin ruido: prima mínima, contratos mínimos, solo aperturas y sin spreads">Prueba 3</button>
           </div>
+          {ladder === "prueba3" && (
+            <div className="view-toggle" style={{ alignItems: "center" }}>
+              <span style={{ fontSize: 12, color: "var(--muted)", padding: "0 6px" }} title="Prima mínima por operación">Mín:</span>
+              {PRUEBA3_PREMIUMS.map((v) => (
+                <button key={v} className={p3.minPremium === v ? "active" : ""} onClick={() => saveP3({ ...p3, minPremium: v })}>${v / 1000}K</button>
+              ))}
+              <span style={{ fontSize: 12, color: "var(--muted)", padding: "0 6px" }} title="Contratos mínimos por operación">Ctos:</span>
+              {PRUEBA3_CONTRATOS.map((v) => (
+                <button key={v} className={p3.minContratos === v ? "active" : ""} onClick={() => saveP3({ ...p3, minContratos: v })}>{v === 0 ? "Todos" : `≥${v}`}</button>
+              ))}
+              <button className={p3.soloAperturas ? "active" : ""} onClick={() => saveP3({ ...p3, soloAperturas: !p3.soloAperturas })} title="Solo operaciones que abren posición: tamaño > OI del contrato, o el volumen del día ya pasó el OI">Solo aperturas</button>
+              <button className={p3.sinSpreads ? "active" : ""} onClick={() => saveP3({ ...p3, sinSpreads: !p3.sinSpreads })} title="Quita las patas de verticales e iron condors (se cancelan entre sí)">Sin spreads</button>
+            </div>
+          )}
           {isPrueba && (
             <div className="view-toggle" style={{ alignItems: "center" }}>
               {/* Carlos, 20-nov: las barras siempre son del día; estos botones solo eligen la ventana del agresor (y del ▲). */}
@@ -1669,7 +1720,7 @@ export default function VisionFuturaTab() {
           </div>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-          {LAYERS.filter((l) => l.key !== "posicionamiento" && l.key !== "magneto" && l.key !== "agresor_neto" && (!isPrueba || (ladder === "prueba2" ? PRUEBA2_LAYERS : PRUEBA_LAYERS).has(l.key))).map((l) => {
+          {LAYERS.filter((l) => l.key !== "posicionamiento" && l.key !== "magneto" && l.key !== "agresor_neto" && (!isPrueba || (isP2 ? PRUEBA2_LAYERS : PRUEBA_LAYERS).has(l.key))).map((l) => {
             const on = layers[l.key];
             return (
               <button
@@ -1797,7 +1848,7 @@ export default function VisionFuturaTab() {
             windowName={prueba ? windowLabel(prueba.data.window) : windowLabel(pruebaWin)}
           />
         )}
-        {(ladder === "prueba2" || (ladder === "prueba" && PRUEBA_DISENO_NUEVO)) && view.rows.length > 0 ? (
+        {(isP2 || (ladder === "prueba" && PRUEBA_DISENO_NUEVO)) && view.rows.length > 0 ? (
           // Prueba 2 con el diseño de SofIA (Carlos, 2-dic: "así quiero que se vea Prueba 2"); Prueba con el
           // mismo diseño pero sus propios datos (pruebaSofia). En Prueba, el panel VIX · SPY · QQQ va pegado a
           // la derecha de la escalera, con su borde de arriba alineado al de la gráfica (Carlos, 2-dic:
@@ -1823,9 +1874,9 @@ export default function VisionFuturaTab() {
             spot={view.spot.spx}
             toT={tick ? Math.floor(cursorSec / 60) * 60 : vol?.asOfT ?? Math.floor(Date.now() / 60_000) * 60}
             sessionOpen={vol?.sessionOpen ?? (chartCandles[0]?.time ?? Math.floor(Date.now() / 1000))}
-            minutes={ladder === "prueba2" && vol && !isNightInst ? vol.minutes : null}
-            aggMinutes={ladder === "prueba2" ? deltaMinutes : null}
-            magnets={ladder === "prueba2" ? sofiaMagnets : gexMagnets ? { now: gexMagnets, history: [] } : null}
+            minutes={isP2 && vol && !isNightInst ? vol.minutes : null}
+            aggMinutes={isP2 ? deltaMinutes : null}
+            magnets={isP2 ? sofiaMagnets : gexMagnets ? { now: gexMagnets, history: [] } : null}
             override={pruebaSofia?.data ?? null}
             fmtAgg={ladder === "prueba" ? (v) => (v ? fmtPrueba(v, "delta").replace(/^[+−]/, "") : "0") : undefined}
             fmtCont={ladder === "prueba" ? (v) => fmtPrueba(v, prueba?.data.unit ?? pruebaUnit).replace(/^[+−]/, "") : undefined}
@@ -1833,21 +1884,21 @@ export default function VisionFuturaTab() {
             ariaLabel={ladder === "prueba" ? "Escalera Prueba estilo SofIA" : undefined}
             // Prueba 2 también (Carlos, 2-dic 14:20: "pondremos el Magneto del SPX amarillo y encima de la columna
             // del GEX el gamma total").
-            magneto={ladder === "prueba" || ladder === "prueba2" ? magnetoStrike(view.keyLevels, view.rows.map((r) => r.spx)) : null}
-            magnetoNivel={ladder === "prueba" || ladder === "prueba2" ? view.keyLevels.find((k) => k.kind === "magneto")?.spx ?? null : null}
-            gammaTotal={ladder === "prueba" || ladder === "prueba2" ? view.netGex ?? null : null}
-            gexLado={ladder === "prueba2" && layers.iman_gex ? gexMagnets : null}
-            nivelesEnCelda={ladder === "prueba2" || ladder === "prueba"}
+            magneto={ladder === "prueba" || isP2 ? magnetoStrike(view.keyLevels, view.rows.map((r) => r.spx)) : null}
+            magnetoNivel={ladder === "prueba" || isP2 ? view.keyLevels.find((k) => k.kind === "magneto")?.spx ?? null : null}
+            gammaTotal={ladder === "prueba" || isP2 ? view.netGex ?? null : null}
+            gexLado={isP2 && layers.iman_gex ? gexMagnets : null}
+            nivelesEnCelda={isP2 || ladder === "prueba"}
             // Prueba 2 (Carlos, 2-dic 13:57: "tenemos que mejorar los posicionamientos… 7,385, 7,380, 7,375,
             // 7,370 y 7,430 SofIA los tiene morados"): barras = flujo estricto de /prueba2 (contratos netos del
             // día). Contra SofIA 13:56 (15 strikes): estricto 10/15 vs volumen completo 7/15. Respaldo: volumen.
-            barras={ladder === "prueba2" && prueba && prueba.data.cur.some((x) => x.net !== 0) ? new Map(prueba.data.cur.map((x) => [x.strike, x.net] as [number, number])) : null}
+            barras={isP2 && prueba && prueba.data.cur.some((x) => x.net !== 0) ? new Map(prueba.data.cur.map((x) => [x.strike, x.net] as [number, number])) : null}
             // Contratos con el mismo flujo estricto (Carlos, 2-dic: "checa ventas, compras y contratos").
-            contratosCaso={ladder === "prueba2" && prueba && prueba.data.cur.some((x) => x.net !== 0) ? new Map(prueba.data.cur.map((x) => [x.strike, x.buckets as unknown as Record<string, number>] as [number, Record<string, number>])) : null}
+            contratosCaso={isP2 && prueba && prueba.data.cur.some((x) => x.net !== 0) ? new Map(prueba.data.cur.map((x) => [x.strike, x.buckets as unknown as Record<string, number>] as [number, Record<string, number>])) : null}
             capas={{
               precio: layers.precio,
               agresor: layers.agresor,
-              imanes: ladder === "prueba2" ? layers.imanes_sofia : layers.iman_gex,
+              imanes: isP2 ? layers.imanes_sofia : layers.iman_gex,
               poc: layers.poc,
               inusuales: layers.inusuales_ms && !isNightInst,
               volDelta: layers.volumen_delta,
@@ -1863,7 +1914,7 @@ export default function VisionFuturaTab() {
             mainLabel={labels.main}
           />
           </div>
-          {(ladder === "prueba" || ladder === "prueba2") && (
+          {(ladder === "prueba" || isP2) && (
             <VisionFuturaContextPanel
               // Alineado con la escalera: todo el día (9:30–16:00) y el mismo minuto que la escalera.
               zoomMinutes={null}
@@ -1894,7 +1945,7 @@ export default function VisionFuturaTab() {
             conversion={view.conversion}
             layers={isPrueba
               // Vista Prueba: solo las capas de PRUEBA_LAYERS (con su interruptor); el resto apagado sin tocar lo guardado.
-              ? { ...(Object.fromEntries(LAYERS.map((l) => [l.key, (ladder === "prueba2" ? PRUEBA2_LAYERS : PRUEBA_LAYERS).has(l.key) ? layers[l.key] : false])) as Record<LayerKey, boolean>), agresor_neto: layers.agresor_neto, ...(pruebaAggSource === "vol" ? { volumen_delta: true } : {}) }
+              ? { ...(Object.fromEntries(LAYERS.map((l) => [l.key, (isP2 ? PRUEBA2_LAYERS : PRUEBA_LAYERS).has(l.key) ? layers[l.key] : false])) as Record<LayerKey, boolean>), agresor_neto: layers.agresor_neto, ...(pruebaAggSource === "vol" ? { volumen_delta: true } : {}) }
               : { ...layers, posicionamiento: ladder === "longshort", historial_ls: ladder === "gamma" ? false : layers.historial_ls }}
             gexBars={ladder === "gamma"}
             netPos={netView ?? (pruebaBarSource === "usd" ? { period: "dia", bars: pruebaNetBars, stale: false } : null)}
@@ -1971,6 +2022,9 @@ export default function VisionFuturaTab() {
             speedMs={speedMs} onSpeed={setSpeedMs} speeds={REPLAY_SPEEDS}
           />
         )}
+        {ladder === "prueba3" && (prueba?.data as (PruebaResponse & { prueba3?: { filtros: Prueba3Filtros; conteo: Prueba3Conteo; mm: PosicionMM[]; spot: number } }) | undefined)?.prueba3 && (
+          <VisionFuturaMarketMakers info={(prueba!.data as PruebaResponse & { prueba3: { filtros: Prueba3Filtros; conteo: Prueba3Conteo; mm: PosicionMM[]; spot: number } }).prueba3} unit={pruebaUnit} />
+        )}
         <VisionFuturaPositionLog positions={positionsView} />
         {/* Ruptura de piso simple (Carlos, 9-dic: "debajo de cambios de posicionamiento de hoy", solo Prueba y Prueba 2). */}
         {isPrueba && !tick && data?.pisoBreak && <VisionFuturaPisoBreak data={data.pisoBreak} />}
@@ -1985,7 +2039,7 @@ export default function VisionFuturaTab() {
         </button>
         {showTable && view.rows.length > 0 && <Ladder rows={view.rows} spot={view.spot.spx} maxGex={maxGex} />}
       </div>
-      {!((ladder === "prueba2" || (ladder === "prueba" && PRUEBA_DISENO_NUEVO)) && view.rows.length > 0) && (
+      {!((isP2 || (ladder === "prueba" && PRUEBA_DISENO_NUEVO)) && view.rows.length > 0) && (
         <VisionFuturaContextPanel
           zoomMinutes={zoom}
           replayDate={tick && replay ? replay.date : null}
@@ -1996,7 +2050,7 @@ export default function VisionFuturaTab() {
 
       {/* Carlos 8-dic: en Prueba y Prueba 2 se ocultan Alertas con retest, Motor híbrido, Señal del dinero,
           Alertas y órdenes, Spreads, Lottos al cierre y Verticales amiga (código intacto; las demás vistas los conservan). */}
-      {ladder !== "prueba" && ladder !== "prueba2" && (<>
+      {ladder !== "prueba" && !isP2 && (<>
       <VisionFuturaRetest
         day={retestDay}
         source={retestDay?.source ?? null}
