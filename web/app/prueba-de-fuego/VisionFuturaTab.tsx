@@ -438,6 +438,12 @@ export default function VisionFuturaTab() {
     setP3(f);
     try { window.localStorage.setItem(KEY_P3_FILTROS, JSON.stringify(f)); } catch { /* sin storage */ }
   };
+  const p3Resumen = [
+    "≥ $" + p3.minPremium / 1000 + "K",
+    p3.minContratos ? "≥ " + p3.minContratos + " contratos" : "",
+    p3.soloAperturas ? "solo aperturas" : "",
+    p3.sinSpreads ? "sin spreads" : "",
+  ].filter(Boolean).join(", ");
   const p3Qs = `&min=${p3.minPremium}&ctos=${p3.minContratos}&ap=${p3.soloAperturas ? 1 : 0}&sp=${p3.sinSpreads ? 1 : 0}`;
   const [inst, setInst] = useState<InstrumentId>("SPX");
   const [recientes, setRecientes] = useState<string[]>(["TSLA"]);
@@ -563,6 +569,11 @@ export default function VisionFuturaTab() {
   // Los datos son de ESTE activo/vencimiento/modo; los de otro no se pintan mientras llega lo nuevo.
   const pruebaKey = `${ladder === "prueba3" ? `p3:${p3Qs}` : isP2 ? "p2" : "p1"}|${inst}|${mode}|${inst === "SPX" ? "" : pruebaExp ?? ""}|${pruebaReplayDate ?? ""}`;
   const prueba = pruebaState?.key === pruebaKey ? pruebaState : null;
+  const p3Minutes = useMemo(() => {
+    if (ladder !== "prueba3") return null;
+    const mins = (prueba?.data as (PruebaResponse & { prueba3?: { minutos?: [number, StrikeMinute[]][] } }) | undefined)?.prueba3?.minutos;
+    return mins ? new Map(mins) : null;
+  }, [ladder, prueba]);
   useEffect(() => {
     if (!isPrueba || !pruebaSupported(inst)) return;
     if (mode !== "vivo" && (pruebaReplayAt == null || !pruebaReplayDate)) return;
@@ -1874,8 +1885,9 @@ export default function VisionFuturaTab() {
             spot={view.spot.spx}
             toT={tick ? Math.floor(cursorSec / 60) * 60 : vol?.asOfT ?? Math.floor(Date.now() / 60_000) * 60}
             sessionOpen={vol?.sessionOpen ?? (chartCandles[0]?.time ?? Math.floor(Date.now() / 1000))}
-            minutes={isP2 && vol && !isNightInst ? vol.minutes : null}
-            aggMinutes={isP2 ? deltaMinutes : null}
+            // Prueba 3 (Carlos, 9-dic: "si, haz eso"): Ventas/Compras y la etiqueta salen solo del dinero grande filtrado.
+            minutes={ladder === "prueba3" ? p3Minutes : isP2 && vol && !isNightInst ? vol.minutes : null}
+            aggMinutes={ladder === "prueba3" ? null : isP2 ? deltaMinutes : null}
             magnets={isP2 ? sofiaMagnets : gexMagnets ? { now: gexMagnets, history: [] } : null}
             override={pruebaSofia?.data ?? null}
             fmtAgg={ladder === "prueba" ? (v) => (v ? fmtPrueba(v, "delta").replace(/^[+−]/, "") : "0") : undefined}
@@ -1906,7 +1918,7 @@ export default function VisionFuturaTab() {
             poc={layers.poc ? analyzePremarket(chartCandles.filter((c) => c.time < (tick ? cursorSec : Infinity))).poc : null}
             dots={layers.inusuales_ms ? unusualDots((tick ? replayUnusualMs : data.marketSnack?.unusual) ?? []) : []}
             spikes={layers.volumen_delta && vol && !isNightInst ? detectVolumeSpikes(vol.minutes, tick ? Math.floor(cursorSec / 60) * 60 : vol.asOfT, vol.sessionOpen) : []}
-            footnote={ladder === "prueba" ? `Mismos datos de Prueba con el diseño de SofIA. Ventas / Compras = agresor de Prueba en $ de prima (ventana ${windowLabel(pruebaWin)}; ▲▼ = contra la ventana anterior). Etiqueta = color de la barra + lado del agresor (verde+compras Compra call, verde+ventas Venta put, morada+compras Compra put, morada+ventas Venta call); Contratos = ese caso en el día. Barras = posicionamiento de Prueba acumulado del día (${(prueba?.data.unit ?? pruebaUnit) === "delta" ? "$ de delta" : "contratos"}). Imán + / Imán − = Imán GEX × lado; Piso / Techo = los clave de Prueba.` : undefined}
+            footnote={ladder === "prueba3" ? `Prueba 3 · solo dinero grande (${p3Resumen}). Ventas / Compras = contratos netos de la sesión al ask − al bid (calls + puts), ▲▼ = contra hace 1 min. Barras, Contratos, Imán ± e Imán GEX × lado salen del mismo flujo filtrado.` : ladder === "prueba" ? `Mismos datos de Prueba con el diseño de SofIA. Ventas / Compras = agresor de Prueba en $ de prima (ventana ${windowLabel(pruebaWin)}; ▲▼ = contra la ventana anterior). Etiqueta = color de la barra + lado del agresor (verde+compras Compra call, verde+ventas Venta put, morada+compras Compra put, morada+ventas Venta call); Contratos = ese caso en el día. Barras = posicionamiento de Prueba acumulado del día (${(prueba?.data.unit ?? pruebaUnit) === "delta" ? "$ de delta" : "contratos"}). Imán + / Imán − = Imán GEX × lado; Piso / Techo = los clave de Prueba.` : undefined}
             piso={pruebaView?.ladder.pisos[0] ? { strike: pruebaView.ladder.pisos[0].strike, score: pruebaView.ladder.pisos[0].score } : null}
             techo={pruebaView?.ladder.techos[0] ? { strike: pruebaView.ladder.techos[0].strike, score: pruebaView.ladder.techos[0].score } : null}
             fallbackBars={pruebaView?.ladder.bars.map((b) => ({ strike: b.strike, net: b.net })) ?? []}

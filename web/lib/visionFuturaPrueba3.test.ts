@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { esApertura, filtrarPrueba3, filtrosDeUrl, posicionesMM, PRUEBA3_DEFAULT } from "./visionFuturaPrueba3";
+import { esApertura, filtrarPrueba3, filtrosDeUrl, minutosPrueba3, posicionesMM, PRUEBA3_DEFAULT } from "./visionFuturaPrueba3";
 import type { PruebaTrade } from "./visionFuturaPrueba";
 
 let nid = 1;
@@ -60,5 +60,19 @@ describe("Prueba 3 · posición de los market makers", () => {
       [7200, 0, 300, "piso"],
       [7180, 0, -700, "acelera_abajo"],
     ]);
+  });
+});
+
+describe("Prueba 3 · minutos para Ventas/Compras", () => {
+  it("agrupa por strike y minuto con el agresor estricto", () => {
+    const m = minutosPrueba3([
+      tr({ t: 60_000 * 10 + 5_000, cp: "C", price: 5, bid: 4.9, ask: 5, size: 200 }),
+      tr({ t: 60_000 * 10 + 30_000, cp: "P", price: 4.9, bid: 4.9, ask: 5, size: 300 }),
+      tr({ t: 60_000 * 11, cp: "C", price: 4.95, bid: 4.9, ask: 5, size: 50 }),
+    ]);
+    expect(m).toEqual([[7250, [
+      { t: 600, cA: 200, cB: 0, cV: 200, pA: 0, pB: 300, pV: 300 },
+      { t: 660, cA: 0, cB: 0, cV: 50, pA: 0, pB: 0, pV: 0 },
+    ]]]);
   });
 });

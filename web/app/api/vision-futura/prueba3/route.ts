@@ -11,7 +11,7 @@ import {
   cumulativeBounds, hasAggressor, PRUEBA_WINDOWS, windowBounds, type PruebaResponse, type PruebaUnit, type StructureKind,
 } from "@/lib/visionFuturaPrueba";
 import { agresorPrueba2, ladoEstricto, netContratos2, posicionPrueba2 } from "@/lib/visionFuturaPrueba2";
-import { filtrarPrueba3, filtrosDeUrl, posicionesMM } from "@/lib/visionFuturaPrueba3";
+import { filtrarPrueba3, filtrosDeUrl, minutosPrueba3, posicionesMM } from "@/lib/visionFuturaPrueba3";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -80,7 +80,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       ...body,
       minPremium: filtros.minPremium,
-      prueba3: { filtros, conteo: filtrado.conteo, sidesDia: netContratos2(feed.trades, feed.asOf, 24 * 3_600_000), mm: spot > 0 ? posicionesMM([...cur.byStrike.values()], spot) : [], spot },
+      prueba3: { filtros, conteo: filtrado.conteo, sidesDia: netContratos2(feed.trades, feed.asOf, 24 * 3_600_000), minutos: minutosPrueba3(feed.trades), mm: spot > 0 ? posicionesMM([...cur.byStrike.values()], spot) : [], spot },
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

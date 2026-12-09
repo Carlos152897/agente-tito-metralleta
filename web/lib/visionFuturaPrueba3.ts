@@ -9,6 +9,7 @@
 // Nadie publica la posición real de los MM: esto es la mejor lectura con el flujo que sí vemos.
 
 import { groupStructures, type Leg, type PruebaTrade, type StrikePos } from "./visionFuturaPrueba";
+import type { StrikeMinute } from "./visionFuturaVolumeDelta";
 
 /** Misma regla estricta de Prueba 2: precio ≥ ask = compra, ≤ bid = venta, lo del medio se ignora. */
 function ladoEstricto(price: number, bid: number, ask: number): "compra" | "venta" | null {
@@ -116,4 +117,24 @@ export function posicionesMM(cur: Pick<StrikePos, "strike" | "buckets">[], spot:
       : "sin posición que pese de este lado";
     return { strike: p.strike, calls, puts, rol, texto };
   }).filter((x) => x.calls !== 0 || x.puts !== 0);
+}
+
+/**
+ * Minutos por strike del dinero grande filtrado, en el formato del volumen por contrato (StrikeMinute,
+ * t = inicio del minuto en segundos): asi las columnas Ventas/Compras de la escalera salen solo del dinero
+ * grande (Carlos, 9-dic: "si, haz eso"). Agresor estricto; lo del medio solo suma al volumen.
+ */
+export function minutosPrueba3(trades: PruebaTrade[]): [number, StrikeMinute[]][] {
+  const by = new Map<number, Map<number, StrikeMinute>>();
+  for (const t of trades) {
+    const lado = ladoEstricto(t.price, t.bid, t.ask);
+    const min = Math.floor(t.t / 60_000) * 60;
+    let ms = by.get(t.strike);
+    if (!ms) { ms = new Map(); by.set(t.strike, ms); }
+    let m = ms.get(min);
+    if (!m) { m = { t: min, cA: 0, cB: 0, cV: 0, pA: 0, pB: 0, pV: 0 }; ms.set(min, m); }
+    if (t.cp === "C") { m.cV += t.size; if (lado === "compra") m.cA += t.size; else if (lado === "venta") m.cB += t.size; }
+    else { m.pV += t.size; if (lado === "compra") m.pA += t.size; else if (lado === "venta") m.pB += t.size; }
+  }
+  return [...by].map(([k, ms]) => [k, [...ms.values()].sort((a, b) => a.t - b.t)]);
 }
