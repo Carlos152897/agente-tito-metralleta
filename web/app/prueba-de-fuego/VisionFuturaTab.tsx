@@ -1453,7 +1453,14 @@ export default function VisionFuturaTab() {
       return { ...r, ladoFuente: "sesion_usd" as const };
     }
     let sides: Map<number, number>;
-    if (tick) {
+    if (tick && ladder === "prueba3") {
+      // Prueba 3 en repetición (Carlos, 10-dic: "solo me sale imán ± no me sale el del GEX × lado"): el
+      // lado sale del dinero grande filtrado de /prueba3 en el minuto del cursor (sides5m, 15 min), no de
+      // las velas de volumen de tastytrade (no hay del día repetido → no salía nada).
+      const m = new Map(prueba?.data.sides5m ?? []);
+      if (![...m.values()].some((v) => v !== 0)) return null;
+      sides = m;
+    } else if (tick) {
       if (!vol) return null;
       const volDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(vol.sessionOpen * 1000));
       if (replay?.date !== volDate) return null;
