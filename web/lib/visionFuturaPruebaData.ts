@@ -10,7 +10,7 @@
 // La primera vez del día tarda unos minutos en tener todo; mientras, la respuesta dice desde qué
 // hora hay datos completos (`coveredFrom`).
 
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "fs";
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, unlinkSync } from "fs";
 import { join } from "path";
 import { loadCookie } from "./marketsnackCookie";
 import { etTimeToUnix, marketDateStr, parseOcc } from "./occ";
@@ -79,6 +79,8 @@ interface Live {
   cookieAt: number;
   /** Versión: sube cada vez que entran trades (para el caché de cálculos de la ruta). */
   version: number;
+  /** Relleno de un día ya pasado (ver rellenarDiaPrueba). */
+  pasado?: boolean;
   lastError: string | null;
   cookieExpired: boolean;
 }
@@ -127,10 +129,13 @@ interface RawFlow {
   delta: number; implied_volatility: number; open_interest: number; volume: number; timestamp: string; asset_price?: number;
 }
 
-async function fetchPage(inst: string, extra: Record<string, string>, token: string | null, dte = 0): Promise<{ list: RawFlow[]; next: string | null }> {
+async function fetchPage(inst: string, extra: Record<string, string>, token: string | null, dte: number | null = 0): Promise<{ list: RawFlow[]; next: string | null }> {
   const cookie = await loadCookie();
   if (!cookie) throw new PruebaCookieError();
-  const p = new URLSearchParams({ "filter[scope]": "all", period: "1d", "filter[dte][lte]": String(dte), "filter[premium][gte]": String(PRUEBA_DATA_TUNING.minPremium), ...extra });
+  // dte null = día ya pasado: MarketSnack cuenta los días desde HOY (un 0DTE vencido no entra con dte ≤ 0 y no
+  // acepta negativos) → se pide todo el flujo de 5 días y el vencimiento se filtra trade por trade.
+  const p = new URLSearchParams({ "filter[scope]": "all", period: dte == null ? "5d" : "1d", "filter[premium][gte]": String(PRUEBA_DATA_TUNING.minPremium), ...extra });
+  if (dte != null) p.set("filter[dte][lte]", String(dte));
   p.append("filter[symbol][]", inst);
   if (token) p.set("next_page_token", token);
   for (let attempt = 0; ; attempt++) {
@@ -171,7 +176,7 @@ function toTrade(r: RawFlow): PruebaTrade | null {
 }
 
 /** Todas las páginas de [from, to] (ms). Con `exp` solo quedan los trades de ese vencimiento. */
-async function fetchRange(inst: string, from: number, to: number | null, maxPages = 10_000, exp: string | null = null, dte = 0): Promise<PruebaTrade[] & { capped?: boolean }> {
+async function fetchRange(inst: string, from: number, to: number | null, maxPages = 10_000, exp: string | null = null, dte: number | null = 0): Promise<PruebaTrade[] & { capped?: boolean }> {
   const extra: Record<string, string> = { "filter[timestamp][gte]": new Date(from).toISOString() };
   if (to != null) extra["filter[timestamp][lte]"] = new Date(to).toISOString();
   const out: PruebaTrade[] & { capped?: boolean } = [];
@@ -256,7 +261,9 @@ function startFill(l: Live) {
       const s = pending.shift();
       if (!s) return;
       try {
-        addTrades(l, await fetchRange(l.store.inst, s.from, s.to, 10_000, expFilter(l.store), dteOf(l.store.date, l.store.exp ?? l.store.date)));
+        addTrades(l, l.pasado
+          ? await fetchRange(l.store.inst, s.from, s.to, 10_000, l.store.exp ?? l.store.date, null)
+          : await fetchRange(l.store.inst, s.from, s.to, 10_000, expFilter(l.store), dteOf(l.store.date, l.store.exp ?? l.store.date)));
         s.done = true;
         l.cookieExpired = false;
         l.lastError = null;
@@ -387,4 +394,57 @@ export function loadSavedPruebaFeed(inst: string, date: string, exp = date): Pru
     coveredFrom: s.open, lastTradeT: s.trades.at(-1)?.t ?? null, updatedAt: s.updatedAt,
     cookieExpired: false, error: null,
   };
+}
+
+// ───────────────────────── Rellenar un día pasado ─────────────────────────
+
+/**
+ * Baja COMPLETO un día ya cerrado y lo guarda en disco (Carlos, 13-dic: "estoy haciendo repetición en Prueba 3
+ * y no me salen los imanes" → el 11-dic nadie abrió Prueba y el colector no lo guardó). Sirve mientras
+ * MarketSnack todavía tenga ese día en su Time & Sales. Lo usan la tarea diaria y la repetición de Prueba.
+ * Devuelve cuántos trades quedaron, o null si MarketSnack no devolvió nada.
+ */
+export async function rellenarDiaPrueba(inst: string, date: string, exp = date): Promise<{ trades: number; completo: boolean } | null> {
+  const close = etTimeToUnix(date, 16, 0) * 1000;
+  // Un archivo sin trades (intento fallido) no cuenta: se empieza de cero.
+  const prev0 = loadFromDisk(inst, date, exp);
+  const prev = prev0 && prev0.trades.length ? prev0 : null;
+  const store = prev ?? newStore(inst, date, close + 60_000, exp);
+  // Todo el día en tramos: lo que ya estaba completo se respeta, el resto (incluida la "cola") se vuelve a pedir.
+  const seg = PRUEBA_DATA_TUNING.segMin * 60_000;
+  const hechos = store.segments.filter((s) => s.done);
+  const cubierto = (a: number, b: number) => hechos.some((s) => s.from <= a && s.to >= b);
+  store.segments = [...hechos];
+  for (let a = store.open; a < store.close; a += seg) {
+    const b = Math.min(store.close, a + seg);
+    if (!cubierto(a, b)) store.segments.push({ from: a, to: b, done: false });
+  }
+  store.tailStart = store.close;
+  store.tailTo = store.close;
+  store.sweptTo = store.close;
+  const l: Live = { store, ids: new Set(store.trades.map((t) => t.id)), sorted: false, savedAt: 0, filling: null, tailing: null, cookieAt: 0, version: 1, lastError: null, cookieExpired: false, pasado: false };
+  startFill(l);
+  if (l.filling) await l.filling;
+  if (l.cookieExpired) throw new PruebaCookieError();
+  // Mismo día (o la noche): el filtro normal por días al vencimiento funciona. Si no trajo nada, se intenta
+  // como día pasado (todo el flujo de 5 días, filtrado por vencimiento). OJO: MarketSnack quita del Time &
+  // Sales los contratos ya vencidos (13-dic: el 0DTE del 11-dic ya no aparece) → hay que rellenar el mismo día.
+  if (store.trades.length === 0) {
+    l.pasado = true;
+    for (const sg of store.segments) sg.done = false;
+    startFill(l);
+    if (l.filling) await l.filling;
+    if (l.cookieExpired) throw new PruebaCookieError();
+  }
+  sortTrades(l);
+  if (store.trades.length === 0) {
+    // El relleno guarda cada tramo: no dejar un día vacío que luego parezca "ya bajado".
+    try { const f = fileOf(inst, date, exp); if (existsSync(f)) unlinkSync(f); } catch { /* ignorar */ }
+    if (l.lastError) throw new Error(l.lastError);
+    return null;
+  }
+  save(l);
+  // Si el día estaba en memoria (pantalla abierta), que tome lo nuevo.
+  lives.delete(`${inst}|${date}|${exp}`);
+  return { trades: store.trades.length, completo: store.segments.every((s) => s.done) };
 }

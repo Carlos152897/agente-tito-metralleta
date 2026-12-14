@@ -46,7 +46,7 @@ async function main() {
   const { gradePremarketDay } = await import("../../lib/visionFuturaPremarketData");
   const { attachLiveDay } = await import("../../lib/visionFuturaLiveStore");
   const { positionsFromTicks } = await import("../../lib/visionFuturaPositioning");
-  const { instrumentOf } = await import("../../lib/visionFuturaInstruments");
+  const { instrumentOf, pruebaSupported } = await import("../../lib/visionFuturaInstruments");
   const { settleLottoWithRule } = await import("../../lib/visionFuturaLottos");
   const { attachHybridDay } = await import("../../lib/visionFuturaHybridStore");
   const { hybridSummary } = await import("../../lib/visionFuturaHybrid");
@@ -110,6 +110,29 @@ async function main() {
         log(`${inst} ${replay.date}: MOTOR HÍBRIDO (${hy.priceSource}) · alertas ${a.n} (${a.wins}/${a.losses}, ${a.points} pts) · señales ${m.n} (${m.wins}/${m.losses}, ${m.points} pts) · bloqueadas ${hy.blocked.length}`);
       }
       if (replay.instrument === "SPX") await processAmigaDay(replay.date, now).catch((e) => log(`SPX amiga: ${e instanceof Error ? e.message : e}`));
+      // Prueba / Prueba 2 / Prueba 3 (13-dic, Carlos: "en la repetición de Prueba 3 no me salen los imanes"): su
+      // repetición usa el flujo trade por trade del colector, que solo se llenaba con la vista abierta. Aquí se
+      // completa el día entero. Tiene que ser el MISMO día: MarketSnack quita después los contratos vencidos.
+      if (pruebaSupported(replay.instrument)) {
+        try {
+          const { rellenarDiaPrueba } = await import("../../lib/visionFuturaPruebaData");
+          const expP = replay.instrument === "SPX" ? replay.date : replay.expiration || replay.date;
+          const rp = await rellenarDiaPrueba(instrumentOf(replay.instrument).msTicker, replay.date, expP);
+          log(`${inst} ${replay.date}: flujo trade por trade de Prueba ${rp ? `${rp.trades} trades${rp.completo ? "" : " (incompleto)"}` : "— MarketSnack ya no lo tiene"}.`);
+        } catch (e) { log(`${inst} flujo de Prueba: ${e instanceof Error ? e.message : e}`); }
+      }
+      // Prueba 4 (réplica de Sofía, 13-dic): guarda el volumen al ask/bid por contrato del día con su IV por tramo.
+      // MarketSnack solo lo tiene hasta la sesión siguiente; sin esto la repetición de Prueba 4 se queda sin imanes.
+      try {
+        const { armarDiaPrueba4Ms, guardarDiaPrueba4, leerDiaPrueba4 } = await import("../../lib/visionFuturaPrueba4Data");
+        const ya = leerDiaPrueba4(replay.instrument, replay.date);
+        if (ya?.ivSerie) log(`${inst} ${replay.date}: Prueba 4 ya estaba guardada.`);
+        else {
+          const p4 = await armarDiaPrueba4Ms(replay.instrument, replay.date, replay.expiration || replay.date, replay.priceSeries, replay.strikeStep ?? 5);
+          guardarDiaPrueba4(p4);
+          log(`${inst} ${replay.date}: Prueba 4 guardada (${Object.keys(p4.strikes).length} strikes, IV en ${Object.keys(p4.ivSerie ?? {}).length}).`);
+        }
+      } catch (e) { log(`${inst} Prueba 4: ${e instanceof Error ? e.message : e}`); }
       const money = (replay.moneyTrades ?? []).filter((t) => t.points != null);
       const strikesConGex = replay.ticks.at(-1)?.rows.filter((r) => r.netGex !== 0).length ?? 0;
       // Pre-mercado: compara el rango pronosticado con lo que hizo el día (si hubo lectura).
