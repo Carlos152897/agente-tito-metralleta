@@ -19,6 +19,7 @@ import VisionFuturaPisoBreak from "./VisionFuturaPisoBreak";
 import VisionFuturaMarketMakers from "./VisionFuturaMarketMakers";
 import { PRUEBA3_CONTRATOS, PRUEBA3_DEFAULT, PRUEBA3_PREMIUMS, type Prueba3Filtros, type Prueba3Conteo, type PosicionMM } from "@/lib/visionFuturaPrueba3";
 import type { PisoBreakView } from "@/lib/visionFuturaPisoBreakStore";
+import VisionFuturaInstrumentPicker, { PICKER_IDS } from "./VisionFuturaInstrumentPicker";
 import VisionFuturaTickerSearch from "./VisionFuturaTickerSearch";
 import VisionFuturaHybrid from "./VisionFuturaHybrid";
 import VisionFuturaRetest from "./VisionFuturaRetest";
@@ -362,14 +363,8 @@ function FragmentRow({ showSpot, spot, children }: { showSpot: boolean; spot: nu
   );
 }
 
-const INSTRUMENT_OPTIONS: { id: InstrumentId; label: string; sub: string }[] = [
-  { id: "SPX", label: "SPX", sub: "SPY · /ES" },
-  { id: "SPY", label: "SPY", sub: "ETF · 0DTE" },
-  { id: "NQ", label: "NQ", sub: "NDX · /NQ" },
-  { id: "QQQ", label: "QQQ", sub: "ETF · 0DTE" },
-  { id: "ESN", label: "🌙 /ES", sub: "noche · opciones CME" },
-  { id: "NQN", label: "🌙 /NQ", sub: "noche · opciones CME" },
-];
+// Instrumentos: lista desplegable por grupos (VisionFuturaInstrumentPicker). Los modos noche /ES y /NQ ya no
+// se ofrecen (Carlos, 13-dic: "ya no quiero nada de ES y NQ modo noche"); su código queda, sin botón.
 const NIGHT_IDS: InstrumentId[] = ["ESN", "NQN"];
 const KEY_INST = "visionary.visionFutura.inst";
 /** Deja el instrumento en el link (?vf=SPY) de ESTA pestaña del navegador, sin recargar. */
@@ -419,7 +414,7 @@ function magnetoStrike(levels: { kind: string; spx: number }[] | undefined, stri
 }
 /** Acciones abiertas con el buscador (las más recientes primero). */
 const KEY_RECENT = "visionary.visionFutura.recientes";
-const isFixedInst = (id: string) => INSTRUMENT_OPTIONS.some((o) => o.id === id);
+const isFixedInst = (id: string) => PICKER_IDS.includes(id);
 
 /** "Hoy" / "lun 26" para los botones de vencimiento. */
 function expLabel(date: string, dte: number): string {
@@ -594,8 +589,9 @@ export default function VisionFuturaTab() {
       if ((RADII as readonly number[]).includes(saved)) setRadius(saved);
       // El link (?vf=SPY) manda sobre lo guardado: así cada pestaña del navegador conserva su instrumento al recargar.
       const urlInst = new URLSearchParams(window.location.search).get("vf")?.toUpperCase() ?? null;
-      const savedInst = urlInst && (isFixedInst(urlInst) || isEquityTicker(urlInst)) ? urlInst : window.localStorage.getItem(KEY_INST);
-      if (savedInst && (isFixedInst(savedInst) || isEquityTicker(savedInst))) {
+      const okInst = (x: string | null): x is string => !!x && !NIGHT_IDS.includes(x as InstrumentId) && (isFixedInst(x) || isEquityTicker(x));
+      const savedInst = okInst(urlInst) ? urlInst : window.localStorage.getItem(KEY_INST);
+      if (okInst(savedInst)) {
         setInst(savedInst as InstrumentId);
         setUrlInst(savedInst);
       }
@@ -603,8 +599,9 @@ export default function VisionFuturaTab() {
       // TSLA ya no tiene botón (Carlos, 3-nov-2026: "sácame TSLA, tenemos la barra de buscar acción"):
       // queda siempre entre los recientes para abrirla con un click.
       if (Array.isArray(savedRecent)) {
-        const rec = savedRecent.filter((x): x is string => typeof x === "string" && isEquityTicker(x));
-        setRecientes((rec.includes("TSLA") ? rec : ["TSLA", ...rec]).slice(0, 6));
+        // TSLA y las demás de la lista desplegable ya no hacen falta entre los recientes (13-dic).
+        const rec = savedRecent.filter((x): x is string => typeof x === "string" && isEquityTicker(x) && !isFixedInst(x));
+        setRecientes(rec.slice(0, 6));
       }
       const savedLayers = JSON.parse(window.localStorage.getItem(KEY_LAYERS) ?? "null");
       // Magneto siempre prendido: ya no tiene botón (Carlos, 13-nov; en SPX/SPY va en amarillo en la columna de precios).
@@ -1029,28 +1026,7 @@ export default function VisionFuturaTab() {
     <div className="card" style={{ gap: 10, padding: 14 }}>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <span style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600, letterSpacing: 0.5 }}>INSTRUMENTO</span>
-        {INSTRUMENT_OPTIONS.map((o) => (
-          <button
-            key={o.id}
-            onClick={() => openInst(o.id)}
-            style={{
-              padding: "6px 14px", borderRadius: 10, cursor: "pointer", textAlign: "center", minWidth: 84,
-              border: `1px solid ${inst === o.id ? "var(--accent)" : "var(--border)"}`,
-              background: inst === o.id ? "var(--accent-dim)" : "var(--panel-2)", color: "var(--text)",
-            }}
-          >
-            <div style={{ fontWeight: 700, fontSize: 15 }}>{o.label}</div>
-            <div style={{ fontSize: 10, color: inst === o.id ? "var(--accent)" : "var(--faint)" }}>{o.sub}</div>
-          </button>
-        ))}
-        {!isFixedInst(inst) && (
-          <button
-            style={{ padding: "6px 14px", borderRadius: 10, textAlign: "center", minWidth: 84, border: "1px solid var(--accent)", background: "var(--accent-dim)", color: "var(--text)", cursor: "default" }}
-          >
-            <div style={{ fontWeight: 700, fontSize: 15 }}>{inst}</div>
-            <div style={{ fontSize: 10, color: "var(--accent)" }}>acción · buscada</div>
-          </button>
-        )}
+        <VisionFuturaInstrumentPicker value={inst} onPick={(id) => openInst(id as InstrumentId)} />
         <VisionFuturaTickerSearch onPick={(t) => openInst(t)} recientes={recientes.filter((t) => t !== inst)} />
       </div>
       {data?.expirations && data.expirations.length > 0 && mode === "vivo" && (

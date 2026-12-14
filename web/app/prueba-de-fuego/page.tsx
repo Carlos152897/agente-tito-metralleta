@@ -25,8 +25,10 @@ type Tab = "TSLA" | "SPX" | "SPX_VECINOS" | "SPX_0DTE" | "VECINOS_2" | "VECINOS_
 // `case` de render siguen intactos más abajo a propósito, por si hace falta
 // traerlas de vuelta: para eso alcanza con volver a agregar el `<button>`
 // correspondiente al array de abajo.
-const VISIBLE_TABS: Tab[] = ["ODTE_STANDALONE", "buscar", "GRANDES", "GRANDES_2", "BTC", "VISION_FUTURA"];
-const DEFAULT_TAB: Tab = "GRANDES";
+// 0DTE, Grandes empresas y Grandes empresas 2.0: igual, sacadas de la navegación (Carlos, 13-dic: "consume
+// espacio y no la utilizo... solo déjame búsqueda de contratos, BTC y VisionFutura"). Siguen intactas abajo.
+const VISIBLE_TABS: Tab[] = ["buscar", "BTC", "VISION_FUTURA"];
+const DEFAULT_TAB: Tab = "VISION_FUTURA";
 
 export default function PruebaDeFuegoPage() {
   const [tab, setTab] = useState<Tab>(DEFAULT_TAB);
@@ -65,17 +67,8 @@ export default function PruebaDeFuegoPage() {
       <div className="ideas-body" style={tab === "VISION_FUTURA" ? { maxWidth: "none" } : undefined}>
         <div className="view-toggle-row">
           <div className="view-toggle">
-            <button className={tab === "ODTE_STANDALONE" ? "active" : ""} onClick={() => pickTab("ODTE_STANDALONE")}>
-              0DTE
-            </button>
             <button className={tab === "buscar" ? "active" : ""} onClick={() => pickTab("buscar")}>
               Búsqueda de contratos
-            </button>
-            <button className={tab === "GRANDES" ? "active" : ""} onClick={() => pickTab("GRANDES")}>
-              Grandes empresas
-            </button>
-            <button className={tab === "GRANDES_2" ? "active" : ""} onClick={() => pickTab("GRANDES_2")}>
-              Grandes empresas 2.0
             </button>
             <button className={tab === "BTC" ? "active" : ""} onClick={() => pickTab("BTC")}>
               BTC
