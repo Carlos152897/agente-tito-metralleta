@@ -549,7 +549,7 @@ export async function captureChainsForReplay(now: Date): Promise<void> {
   if (wd === "Sat" || wd === "Sun" || hr < 9 || hr >= 23) return;
   lastCapture = now.getTime();
   const date = marketDateStr(now);
-  for (const cfg of [instrumentOf("SPX"), instrumentOf("SPY"), instrumentOf("NQ"), instrumentOf("QQQ"), instrumentOf("TSLA")]) {
+  for (const cfg of [instrumentOf("SPX"), instrumentOf("SPY"), instrumentOf("NQ"), instrumentOf("QQQ")]) { // TSLA fuera (14-dic)
     // Mismo vencimiento que buscará la repetición: el primero desde hoy que tenga cadena.
     for (let i = 0; i <= 6; i++) {
       const d = new Date(`${date}T12:00:00Z`);
