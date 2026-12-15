@@ -696,10 +696,15 @@ export default function VisionFuturaTab() {
   useEffect(() => {
     if (ladder !== "prueba4" || !pruebaSupported(inst)) return;
     if (mode === "vivo" ? !pruebaExp : !pruebaReplayDate) return;
-    let alive = true, busy = false;
+    let alive = true, busy = false, ok = false, lastOk = 0;
+    // Repetición (Carlos, 14-dic: "en repetición de Prueba 4 no veo los imanes"): si la carga fallaba una vez
+    // (servidor ocupado armando el día), se quedaba en 0 para siempre. Ahora reintenta cada 15 s hasta cargar y,
+    // si es el día de HOY (barra "Viendo HH:MM"), se refresca cada minuto para que no falten los minutos nuevos.
+    const esHoy = mode !== "vivo" && pruebaReplayDate === todayNy();
     const pull = async () => {
       const spot = p4SpotRef.current;
       if (busy || (mode === "vivo" && !(spot > 0))) return;
+      if (mode !== "vivo" && ok && (!esHoy || Date.now() - lastOk < 60_000)) return;
       busy = true;
       try {
         const qs = mode === "vivo" ? `exp=${pruebaExp}&spot=${spot}` : `date=${pruebaReplayDate}`;
@@ -707,14 +712,14 @@ export default function VisionFuturaTab() {
         const json = await res.json();
         if (!alive) return;
         if (!res.ok || !json.strikes) setP4Err(json.error ?? `Error ${res.status}`);
-        else { setP4State({ key: p4Key, data: json as Prueba4Response }); setP4Err(null); }
+        else { setP4State({ key: p4Key, data: json as Prueba4Response }); setP4Err(null); ok = true; lastOk = Date.now(); }
       } catch (e) {
         if (alive) setP4Err(e instanceof Error ? e.message : String(e));
       } finally { busy = false; }
     };
     const first = window.setTimeout(pull, 400);
-    const id = mode === "vivo" ? window.setInterval(pull, PRUEBA_REFRESH_MS) : null;
-    return () => { alive = false; window.clearTimeout(first); if (id) window.clearInterval(id); };
+    const id = window.setInterval(pull, PRUEBA_REFRESH_MS);
+    return () => { alive = false; window.clearTimeout(first); window.clearInterval(id); };
   }, [ladder, inst, mode, pruebaExp, pruebaReplayDate, p4Key]);
 
   const load = useCallback(async () => {
@@ -1233,6 +1238,8 @@ export default function VisionFuturaTab() {
   const scale = (tick ? replay?.scale : data.scale) ?? 1;
   const isSpx = labels.main === "SPX";
   const isNightInst = NIGHT_IDS.includes(inst);
+  // Carlos, 15-dic: en NDX la etiqueta del spot de la gráfica muestra el futuro (/NQH7), no el índice.
+  const spotFut = inst === "NQ" && view.spot.es != null ? `${view.esSymbol ?? labels.future ?? "/NQ"} ${fmt(view.spot.es)}` : null;
   // Filas parejas en la gráfica: NQ ≈ 20 pts por fila (como 5 pts de SPX); SPX/ES quedan en 5.
   const gridStep = gridStepFor(nativeStep(view.rows.map((r) => r.spx)), scale);
 
@@ -1792,6 +1799,16 @@ export default function VisionFuturaTab() {
               <button className={p3.sinSpreads ? "active" : ""} onClick={() => saveP3({ ...p3, sinSpreads: !p3.sinSpreads })} title="Quita las patas de verticales e iron condors (se cancelan entre sí)">Sin spreads</button>
             </div>
           )}
+          {ladder === "prueba3" && (() => {
+            // Respaldo de /prueba3: con muy poco dinero grande (al abrir) la ruta bajó el umbral sola.
+            const i = (prueba?.data as (PruebaResponse & { prueba3?: { respaldo?: boolean; usados?: Prueba3Filtros; conteo?: Prueba3Conteo } }) | undefined)?.prueba3;
+            if (!i?.respaldo || !i.usados) return null;
+            return (
+              <div style={{ fontSize: 12, color: "#f5b942", padding: "4px 8px", border: "1px solid rgba(245,185,66,.4)", borderRadius: 6 }}>
+                Respaldo: con ≥ ${p3.minPremium / 1000}K{p3.soloAperturas ? " y solo aperturas" : ""} casi no hay operaciones todavía → mostrando ≥ ${i.usados.minPremium / 1000}K{i.usados.soloAperturas ? " (solo aperturas)" : " con aperturas y cierres"} ({i.conteo?.quedan ?? 0} operaciones). Vuelve solo a tu filtro cuando entre más dinero grande.
+              </div>
+            );
+          })()}
           {isPrueba && (
             <div className="view-toggle" style={{ alignItems: "center" }}>
               {/* Carlos, 20-nov: las barras siempre son del día; estos botones solo eligen la ventana del agresor (y del ▲). */}
@@ -1977,7 +1994,7 @@ export default function VisionFuturaTab() {
                 <span>Charm: piso {p4Calc.charm.pisos.map((x) => x.strike.toLocaleString("en-US")).join(", ") || "—"} · techo {p4Calc.charm.techos.map((x) => x.strike.toLocaleString("en-US")).join(", ") || "—"}</span>
                 <span style={{ fontSize: 12 }}>IV: {p4?.ivFuente === "marketsnack" ? "MarketSnack" : p4?.ivFuente === "guardada" ? "guardada" : "respaldo 15 %"} · volumen: {p4?.source === "marketsnack" ? "MarketSnack (5 min, respaldo)" : "tastytrade 1 min"}</span>
               </>) : (
-                <span>{p4Err ? `Prueba 4: ${p4Err}` : "Prueba 4: cargando el volumen por minuto de toda la sesión…"}</span>
+                <span>{p4Err ? `Prueba 4: ${p4Err} · reintentando cada 15 s…` : "Prueba 4: cargando el volumen por minuto de toda la sesión…"}</span>
               )}
             </div>
           )}
@@ -1999,6 +2016,8 @@ export default function VisionFuturaTab() {
             })()}
             candles={chartCandles}
             spot={view.spot.spx}
+            spotExtra={spotFut}
+            futBasis={inst === "NQ" ? esBasis ?? null : null}
             toT={tick ? Math.floor(cursorSec / 60) * 60 : vol?.asOfT ?? Math.floor(Date.now() / 60_000) * 60}
             sessionOpen={vol?.sessionOpen ?? (chartCandles[0]?.time ?? Math.floor(Date.now() / 1000))}
             // Prueba 3 (Carlos, 9-dic: "si, haz eso"): Ventas/Compras y la etiqueta salen solo del dinero grande filtrado.
@@ -2012,8 +2031,8 @@ export default function VisionFuturaTab() {
             ariaLabel={ladder === "prueba" ? "Escalera Prueba estilo SofIA" : undefined}
             // Prueba 2 también (Carlos, 2-dic 14:20: "pondremos el Magneto del SPX amarillo y encima de la columna
             // del GEX el gamma total").
-            magneto={ladder === "prueba4" ? null : ladder === "prueba" || isP2 ? magnetoStrike(view.keyLevels, view.rows.map((r) => r.spx)) : null}
-            magnetoNivel={ladder === "prueba4" ? null : ladder === "prueba" || isP2 ? view.keyLevels.find((k) => k.kind === "magneto")?.spx ?? null : null}
+            magneto={ladder === "prueba" || isP2 ? magnetoStrike(view.keyLevels, view.rows.map((r) => r.spx)) : null}
+            magnetoNivel={ladder === "prueba" || isP2 ? view.keyLevels.find((k) => k.kind === "magneto")?.spx ?? null : null}
             gammaTotal={ladder === "prueba4" ? p4Calc?.netGex ?? null : ladder === "prueba" || isP2 ? view.netGex ?? null : null}
             gexLado={ladder !== "prueba4" && isP2 && layers.iman_gex ? gexMagnets : null}
             nivelesEnCelda={isP2 || ladder === "prueba"}
@@ -2060,6 +2079,7 @@ export default function VisionFuturaTab() {
             rows={pruebaView?.rows ?? view.rows}
             netGexTotal={view.netGex ?? null}
             spot={view.spot.spx}
+            spotExtra={spotFut}
             priceSeries={view.priceSeries}
             candles={chartCandles}
             gridStep={gridStep}

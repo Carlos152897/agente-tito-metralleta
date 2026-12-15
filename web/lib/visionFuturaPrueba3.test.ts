@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { esApertura, filtrarPrueba3, filtrosDeUrl, minutosPrueba3, posicionesMM, PRUEBA3_DEFAULT } from "./visionFuturaPrueba3";
+import { esApertura, filtrarPrueba3, filtrarPrueba3ConRespaldo, filtrosDeUrl, minutosPrueba3, posicionesMM, PRUEBA3_DEFAULT } from "./visionFuturaPrueba3";
 import type { PruebaTrade } from "./visionFuturaPrueba";
 
 let nid = 1;
@@ -74,5 +74,31 @@ describe("Prueba 3 · minutos para Ventas/Compras", () => {
       { t: 600, cA: 200, cB: 0, cV: 200, pA: 0, pB: 300, pV: 300 },
       { t: 660, cA: 0, cB: 0, cV: 50, pA: 0, pB: 0, pV: 0 },
     ]]]);
+  });
+});
+
+describe("Prueba 3 · respaldo", () => {
+  // Trades sueltos en strikes y segundos distintos para que no formen spreads.
+  const muchos = (n: number, o: Partial<PruebaTrade>) => Array.from({ length: n }, (_, i) => tr({ strike: 7000 + i * 5, t: 1_000_000 + i * 60_000, ...o }));
+
+  it("no toca los filtros si alcanza", () => {
+    const r = filtrarPrueba3ConRespaldo(muchos(30, { premium: 60_000 }), PRUEBA3_DEFAULT);
+    expect(r.respaldo).toBe(false);
+    expect(r.usados.minPremium).toBe(50_000);
+    expect(r.trades).toHaveLength(30);
+  });
+
+  it("baja la prima a $10K al abrir, cuando no entra dinero grande", () => {
+    const r = filtrarPrueba3ConRespaldo([...muchos(3, { premium: 60_000 }), ...muchos(30, { premium: 20_000, t: 9_000_000 })], PRUEBA3_DEFAULT);
+    expect(r.respaldo).toBe(true);
+    expect(r.usados.minPremium).toBe(10_000);
+    expect(r.usados.soloAperturas).toBe(true);
+    expect(r.trades.length).toBeGreaterThanOrEqual(25);
+  });
+
+  it("si ni con $10K alcanza, quita solo aperturas", () => {
+    const r = filtrarPrueba3ConRespaldo(muchos(30, { premium: 20_000, oi: 5_000, vol: 1_000 }), PRUEBA3_DEFAULT);
+    expect(r.usados).toMatchObject({ minPremium: 10_000, soloAperturas: false });
+    expect(r.trades).toHaveLength(30);
   });
 });

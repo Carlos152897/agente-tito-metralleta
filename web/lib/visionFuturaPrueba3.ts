@@ -84,7 +84,34 @@ export function filtrarPrueba3(trades: PruebaTrade[], f: Prueba3Filtros): { trad
   return { trades: out, conteo: c };
 }
 
-export type RolMM = "resistencia" | "acelera_arriba" | "piso" | "acelera_abajo" | null;
+/** Con menos operaciones que esto la escalera queda en blanco (Carlos, 15-dic 9:35: "no salen compras y ventas ni imanes"). */
+export const PRUEBA3_MIN_QUEDAN = 25;
+
+/**
+ * Respaldo (regla "nunca dejar paneles vacíos"): si con los filtros elegidos quedan menos de `minQuedan`
+ * operaciones (típico al abrir, cuando todavía no entra dinero grande), baja la prima mínima por los
+ * escalones de PRUEBA3_PREMIUMS hasta llenar; si ni con $10K alcanza, quita también "solo aperturas".
+ * `usados` = los filtros con que salió de verdad; `respaldo` = true si no son los elegidos.
+ */
+export function filtrarPrueba3ConRespaldo(trades: PruebaTrade[], f: Prueba3Filtros, minQuedan = PRUEBA3_MIN_QUEDAN): { trades: PruebaTrade[]; conteo: Prueba3Conteo; usados: Prueba3Filtros; respaldo: boolean } {
+  let usados = f;
+  let r = filtrarPrueba3(trades, usados);
+  if (r.conteo.quedan >= minQuedan) return { ...r, usados, respaldo: false };
+  const escalones = [...PRUEBA3_PREMIUMS].filter((v) => v < f.minPremium).sort((a, b) => b - a);
+  for (const minPremium of escalones) {
+    usados = { ...usados, minPremium };
+    r = filtrarPrueba3(trades, usados);
+    if (r.conteo.quedan >= minQuedan) return { ...r, usados, respaldo: true };
+  }
+  if (usados.soloAperturas) {
+    const sinAp = { ...usados, soloAperturas: false };
+    const r2 = filtrarPrueba3(trades, sinAp);
+    if (r2.conteo.quedan > r.conteo.quedan) return { ...r2, usados: sinAp, respaldo: true };
+  }
+  return { ...r, usados, respaldo: usados !== f };
+}
+
+export type RolMM ="resistencia" | "acelera_arriba" | "piso" | "acelera_abajo" | null;
 
 export interface PosicionMM {
   strike: number;

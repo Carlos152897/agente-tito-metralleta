@@ -156,6 +156,8 @@ interface Props {
   /** Gamma (GEX neto) total del vencimiento, en $; va arriba de la columna GEX. */
   netGexTotal?: number | null;
   spot: number;
+  /** Etiqueta del spot en lugar del índice (Carlos, 15-dic: en NDX el valor de /NQH7). */
+  spotExtra?: string | null;
   priceSeries: { time: number; value: number }[];
   /**
    * Velas japonesas de 1 min (tastytrade). Si vienen, el precio se dibuja con velas en vez de
@@ -1265,7 +1267,7 @@ export default function VisionFuturaChart(rawProps: Props) {
                 <polyline points={`${plotR},${c.y} ${levL + 4},${c.y} ${levL + 10},${ly}`} fill="none" stroke={COLOR.precio} strokeWidth={1.2} />
                 <polygon points={`${levL + 4},${ly} ${levL + 11},${ly - 8} ${levL + 11},${ly + 8}`} fill={COLOR.precio} />
                 <rect x={levL + 10} y={ly - 8} width={96} height={16} rx={3} fill={COLOR.precio} />
-                <text x={levL + 58} y={ly + 4} fontSize={10.5} fontWeight={700} textAnchor="middle" fill="#0b1020">{lb.main} {c.text}</text>
+                <text x={levL + 58} y={ly + 4} fontSize={10.5} fontWeight={700} textAnchor="middle" fill="#0b1020">{props.spotExtra ?? `${lb.main} ${c.text}`}</text>
               </g>
             );
           }

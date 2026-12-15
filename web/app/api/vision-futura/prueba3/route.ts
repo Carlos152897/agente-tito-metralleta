@@ -11,7 +11,7 @@ import {
   cumulativeBounds, hasAggressor, PRUEBA_WINDOWS, windowBounds, type PruebaResponse, type PruebaUnit, type StructureKind,
 } from "@/lib/visionFuturaPrueba";
 import { agresorPrueba2, ladoEstricto, netContratos2, posicionPrueba2 } from "@/lib/visionFuturaPrueba2";
-import { filtrarPrueba3, filtrosDeUrl, minutosPrueba3, posicionesMM } from "@/lib/visionFuturaPrueba3";
+import { filtrarPrueba3ConRespaldo, filtrosDeUrl, minutosPrueba3, posicionesMM } from "@/lib/visionFuturaPrueba3";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,7 +44,8 @@ export async function GET(req: Request) {
     // Prueba 3: fuera el ruido antes de todo lo demás.
     const filtros = filtrosDeUrl(url.searchParams);
     const spot = feed.trades.at(-1)?.spot ?? 0; // del flujo completo (el filtrado puede venir de hace rato)
-    const filtrado = filtrarPrueba3(feed.trades, filtros);
+    // Respaldo: si casi no queda nada (al abrir), baja el umbral solo y lo avisa (usados/respaldo).
+    const filtrado = filtrarPrueba3ConRespaldo(feed.trades, filtros);
     feed = { ...feed, trades: filtrado.trades };
     const unit: PruebaUnit = url.searchParams.get("u") === "delta" ? "delta" : "contratos";
     const bounds = windowBounds(w, feed.asOf, feed.open);
@@ -80,7 +81,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       ...body,
       minPremium: filtros.minPremium,
-      prueba3: { filtros, conteo: filtrado.conteo, sidesDia: netContratos2(feed.trades, feed.asOf, 24 * 3_600_000), minutos: minutosPrueba3(feed.trades), mm: spot > 0 ? posicionesMM([...cur.byStrike.values()], spot) : [], spot },
+      prueba3: { filtros, usados: filtrado.usados, respaldo: filtrado.respaldo, conteo: filtrado.conteo, sidesDia: netContratos2(feed.trades, feed.asOf, 24 * 3_600_000), minutos: minutosPrueba3(feed.trades), mm: spot > 0 ? posicionesMM([...cur.byStrike.values()], spot) : [], spot },
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

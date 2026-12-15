@@ -2,7 +2,7 @@
 
 // "Ruptura de piso simple" (corto /MES, reglas del 8-dic-2026) en Prueba y Prueba 2, debajo de
 // "Cambios de posicionamiento de hoy". Motor: lib/visionFuturaPisoBreak.ts (corre en el servidor).
-// Avisos: en pantalla, sonido que se repite cada 15 s hasta "✓ Visto" y notificación de Windows si la
+// Avisos: en pantalla (sin sonido desde el 15-dic, pedido de Carlos) y notificación de Windows silenciosa si la
 // pestaña no está a la vista. Cada aviso sale una sola vez (localStorage), y al abrir no salen los de
 // más de 10 minutos atrás.
 
@@ -12,7 +12,6 @@ import type { PisoTrade } from "@/lib/visionFuturaPisoBreak";
 
 const SEEN_KEY = "visionary.visionFutura.pisoAvisos";
 const MAX_AGE_MS = 10 * 60_000;
-const REPEAT_MS = 15_000;
 
 type AvisoKind = "entrada" | "objetivo" | "stop" | "cierre";
 interface Aviso { id: string; kind: AvisoKind; at: number; title: string; lines: string[] }
@@ -63,32 +62,6 @@ function avisosOf(trades: PisoTrade[]): Aviso[] {
   return out.sort((a, b) => a.at - b.at);
 }
 
-// ── Sonidos (WebAudio): tres pitidos = entrada, uno agudo = objetivo, dos graves = stop ──
-let audioCtx: AudioContext | null = null;
-function beep(freq: number, startS: number, durS: number) {
-  try {
-    audioCtx ??= new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-    if (audioCtx.state === "suspended") void audioCtx.resume();
-    const o = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    o.type = "sine";
-    o.frequency.value = freq;
-    const t0 = audioCtx.currentTime + startS;
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + durS);
-    o.connect(g).connect(audioCtx.destination);
-    o.start(t0);
-    o.stop(t0 + durS + 0.05);
-  } catch { /* sin audio */ }
-}
-function playFor(kind: AvisoKind) {
-  if (kind === "entrada") [0, 0.3, 0.6].forEach((s) => beep(880, s, 0.2));
-  else if (kind === "objetivo") beep(1320, 0, 0.45);
-  else if (kind === "stop") [0, 0.4].forEach((s) => beep(330, s, 0.3));
-  else beep(660, 0, 0.35);
-}
-
 const STATUS: Record<PisoTrade["status"], { txt: string; color: string }> = {
   esperando: { txt: "esperando su minuto", color: "var(--amber-text)" },
   abierta: { txt: "abierta", color: "#7aa2ff" },
@@ -123,21 +96,12 @@ export default function VisionFuturaPisoBreak({ data }: { data: PisoBreakView })
     if (fresh.length === 0) return;
     writeSeen(seen);
     setQueue((q) => [...q, ...fresh.filter((f) => !q.some((x) => x.id === f.id))]);
-    const last = fresh[fresh.length - 1];
-    playFor(last.kind);
     try {
       if (typeof Notification !== "undefined" && Notification.permission === "granted" && document.visibilityState !== "visible") {
-        for (const a of fresh) new Notification(a.title, { body: a.lines.join("\n"), tag: a.id, requireInteraction: true });
+        for (const a of fresh) new Notification(a.title, { body: a.lines.join("\n"), tag: a.id, requireInteraction: true, silent: true });
       }
     } catch { /* sin notificaciones */ }
   }, [avisos]);
-
-  // Sonido que se repite cada 15 s hasta tocar "✓ Visto".
-  useEffect(() => {
-    if (queue.length === 0) return;
-    const id = window.setInterval(() => playFor(queue[queue.length - 1].kind), REPEAT_MS);
-    return () => window.clearInterval(id);
-  }, [queue]);
 
   const pending = data.trades.filter((t) => t.status === "esperando");
   const s = data.summary;

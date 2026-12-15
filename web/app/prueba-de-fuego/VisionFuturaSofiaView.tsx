@@ -67,6 +67,10 @@ interface Props {
   rows: SofiaRow[];
   candles: CandleBar[];
   spot: number;
+  /** Etiqueta del spot en lugar del índice (Carlos, 15-dic: en NDX el valor de /NQH7). Ej. "/NQH7 26,455.25". */
+  spotExtra?: string | null;
+  /** NDX: base /NQH7 − NDX; si viene, las etiquetas de imanes (Imán ±, GEX × lado, Magneto) van en valores de /NQH7 (Carlos, 15-dic). */
+  futBasis?: number | null;
   /** Segundos: fin del último minuto cerrado (en vivo = asOf del volumen; repetición = cursor). */
   toT: number;
   /** Segundos: apertura de la sesión (9:30 NY). */
@@ -296,11 +300,13 @@ export default function VisionFuturaSofiaView(p: Props) {
     type Ch = { key: string; x: number; w: number; y0: number; y: number; txt: string; color: string; dashed?: boolean };
     const want: Omit<Ch, "y" | "w">[] = [];
     const add = (key: string, x: number, lvl: number, txt: string, color: string, dashed?: boolean) => { if (inRange(lvl)) want.push({ key, x, y0: yOf(lvl), txt, color, dashed }); };
-    if (cp.precio) add("spot", X.midR - 120, p.spot, `spot ${p.spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, "#2dd4bf");
-    if (imanPos) add("imp", X.midR - 150, imanPos.strike, `Imán + ${nf(imanPos.strike)} · fuerza ${nf(imanPos.fuerza)}`, C.imanPos);
-    if (imanNeg) add("imn", nowX + 6, imanNeg.strike, `Imán − ${nf(imanNeg.strike)} · fuerza ${nf(imanNeg.fuerza)}`, C.venta);
-    if (gexPos) add("gxp", X.midR - 200, gexPos.strike, `GEX × lado + ${nf(gexPos.strike)} · ${nf(gexPos.fuerza)}M · compras ${nf(gexPos.lado ?? 0)}`, GEXL, true);
-    if (gexNeg) add("gxn", X.midR - 200, gexNeg.strike, `GEX × lado − ${nf(gexNeg.strike)} · ${nf(gexNeg.fuerza)}M · ventas ${nf(Math.abs(gexNeg.lado ?? 0))}`, GEXL, true);
+    if (cp.precio) add("spot", X.midR - 120, p.spot, p.spotExtra ? `spot ${p.spotExtra}` : `spot ${p.spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, "#2dd4bf");
+    // Mismo valor que la columna /NQH7 de la fila si el strike tiene fila; si no, strike + base.
+    const fk = (k: number) => nf(p.futBasis != null ? p.rows.find((r) => r.strike === k)?.es ?? k + p.futBasis : k);
+    if (imanPos) add("imp", X.midR - 150, imanPos.strike, `Imán + ${fk(imanPos.strike)} · fuerza ${nf(imanPos.fuerza)}`, C.imanPos);
+    if (imanNeg) add("imn", nowX + 6, imanNeg.strike, `Imán − ${fk(imanNeg.strike)} · fuerza ${nf(imanNeg.fuerza)}`, C.venta);
+    if (gexPos) add("gxp", X.midR - 200, gexPos.strike, `GEX × lado + ${fk(gexPos.strike)} · ${nf(gexPos.fuerza)}M · compras ${nf(gexPos.lado ?? 0)}`, GEXL, true);
+    if (gexNeg) add("gxn", X.midR - 200, gexNeg.strike, `GEX × lado − ${fk(gexNeg.strike)} · ${nf(gexNeg.fuerza)}M · ventas ${nf(Math.abs(gexNeg.lado ?? 0))}`, GEXL, true);
     if (p.techo && !p.nivelesEnCelda) add("tch", nowX + 6, p.techo.strike, `Techo ${nf(p.techo.strike)} · ${nf(p.techo.score)}`, C.techo);
     if (p.piso && !p.nivelesEnCelda) add("pis", nowX + 6, p.piso.strike, `Piso ${nf(p.piso.strike)} · ${nf(p.piso.score)}`, C.piso);
     if (cp.poc && p.poc != null) add("poc", X.midL + 4, p.poc, `POC ${nf(p.poc)}`, "#f97316");
@@ -308,7 +314,7 @@ export default function VisionFuturaSofiaView(p: Props) {
       const m = p.magnetoNivel;
       const above = m > p.rows[0].strike + 1e-9, below = m < p.rows[n - 1].strike - 1e-9;
       const y0 = above ? HEAD + 8 : below ? HEAD + n * ROW - 8 : yOf(m);
-      want.unshift({ key: "mag", x: X.midL + 4, y0, txt: `${above ? "↑ " : below ? "↓ " : ""}Magneto ${nf(m)}`, color: "#fde047" });
+      want.unshift({ key: "mag", x: X.midL + 4, y0, txt: `${above ? "↑ " : below ? "↓ " : ""}Magneto ${fk(m)}`, color: "#fde047" });
     }
     const placed: Ch[] = [];
     const top = HEAD + 8, bot = HEAD + n * ROW - 8;
@@ -421,7 +427,7 @@ export default function VisionFuturaSofiaView(p: Props) {
               {(() => {
                 const fills: { c: string; t: string }[] = [];
                 const eq = (v: number | null | undefined) => v != null && Math.abs(v - r.strike) < 1e-6;
-                if (eq(p.magneto)) fills.push({ c: "#fde047", t: `Magneto ${nf(r.strike)}` });
+                if (eq(p.magneto)) fills.push({ c: "#fde047", t: `Magneto ${nf(p.futBasis != null && r.es != null ? r.es : r.strike)}` });
                 if (p.nivelesEnCelda && eq(p.techo?.strike)) fills.push({ c: "#12b76a", t: `Techo ${nf(r.strike)} · ${nf(p.techo!.score)}` });
                 if (p.nivelesEnCelda && eq(p.piso?.strike)) fills.push({ c: "#a78bfa", t: `Piso ${nf(r.strike)} · ${nf(p.piso!.score)}` });
                 const x0 = X.gexW + 10, w = X.strikeR - X.gexW - 6;
