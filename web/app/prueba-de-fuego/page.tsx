@@ -14,11 +14,13 @@ import GrandesEmpresas2Tab from "./GrandesEmpresas2Tab";
 import OdteStandaloneTab from "./OdteStandaloneTab";
 import BtcTab from "./BtcTab";
 import VisionFuturaTab from "./VisionFuturaTab";
+import PerformanceTab from "./PerformanceTab";
+import perf from "./Performance.module.css";
 import { migrateLegacyKey } from "@/lib/legacyStorage";
 
 const KEY_TAB = "visionary.pruebaDeFuego.tab";
 
-type Tab = "TSLA" | "SPX" | "SPX_VECINOS" | "SPX_0DTE" | "VECINOS_2" | "VECINOS_3" | "buscar" | "GRANDES" | "ODTE_STANDALONE" | "GRANDES_2" | "BTC" | "VISION_FUTURA";
+type Tab = "TSLA" | "SPX" | "SPX_VECINOS" | "SPX_0DTE" | "VECINOS_2" | "VECINOS_3" | "buscar" | "GRANDES" | "ODTE_STANDALONE" | "GRANDES_2" | "BTC" | "VISION_FUTURA" | "PERFORMANCE";
 
 // TSLA/SPX/SPX_VECINOS/SPX_0DTE/VECINOS_2/VECINOS_3: pedido explícito de Carlos (ago 2026) —
 // sacadas de la navegación visible, NO borradas. El componente, la ruta y el
@@ -27,7 +29,7 @@ type Tab = "TSLA" | "SPX" | "SPX_VECINOS" | "SPX_0DTE" | "VECINOS_2" | "VECINOS_
 // correspondiente al array de abajo.
 // 0DTE, Grandes empresas y Grandes empresas 2.0: igual, sacadas de la navegación (Carlos, 13-dic: "consume
 // espacio y no la utilizo... solo déjame búsqueda de contratos, BTC y VisionFutura"). Siguen intactas abajo.
-const VISIBLE_TABS: Tab[] = ["buscar", "BTC", "VISION_FUTURA"];
+const VISIBLE_TABS: Tab[] = ["buscar", "BTC", "VISION_FUTURA", "PERFORMANCE"];
 const DEFAULT_TAB: Tab = "VISION_FUTURA";
 
 export default function PruebaDeFuegoPage() {
@@ -66,7 +68,7 @@ export default function PruebaDeFuegoPage() {
 
       <div className="ideas-body" style={tab === "VISION_FUTURA" ? { maxWidth: "none" } : undefined}>
         <div className="view-toggle-row">
-          <div className="view-toggle">
+          <div className={`view-toggle ${perf.pestanas}`}>
             <button className={tab === "buscar" ? "active" : ""} onClick={() => pickTab("buscar")}>
               Búsqueda de contratos
             </button>
@@ -75,6 +77,9 @@ export default function PruebaDeFuegoPage() {
             </button>
             <button className={tab === "VISION_FUTURA" ? "active" : ""} onClick={() => pickTab("VISION_FUTURA")}>
               VisionFutura
+            </button>
+            <button className={tab === "PERFORMANCE" ? "active" : ""} onClick={() => pickTab("PERFORMANCE")}>
+              Performance
             </button>
           </div>
         </div>
@@ -91,6 +96,7 @@ export default function PruebaDeFuegoPage() {
         {tab === "GRANDES_2" && <GrandesEmpresas2Tab />}
         {tab === "BTC" && <BtcTab />}
         {tab === "VISION_FUTURA" && <VisionFuturaTab />}
+        {tab === "PERFORMANCE" && <PerformanceTab />}
       </div>
     </main>
   );
