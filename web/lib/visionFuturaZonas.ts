@@ -45,10 +45,10 @@ export interface Zona {
   distancia: number;
   fuentes: FuenteNivel[];
   puntaje: number;
-  probBase: number | null;      // 0..1, del modelo de toque
+  probBase: number | null;      // 0..1, del modelo de toque desde el spot ACTUAL (1 = el precio está en el nivel)
   probAjustada: number | null;  // con sesgo de flujo (máx ±10 pp)
-  tocado: boolean;
-  tocadoMs: number | null;
+  tocado: boolean;              // ya se tocó hoy desde que se marcó (no cambia la probabilidad)
+  tocadoMs: number | null;      // primer toque
   etiqueta: string;             // "7,200 · 44%"
 }
 
@@ -130,7 +130,9 @@ export function calcularZonas(i: ZonasInput): ZonasResultado {
 
     let probBase: number | null = null;
     let probAjustada: number | null = null;
-    if (tocado) { probBase = 1; probAjustada = 1; }
+    // El % es SIEMPRE el de ahora, desde el spot actual: haberlo tocado antes no lo deja fijo en 100 %
+    // (`tocado` queda como dato aparte). Solo vale 1 mientras el precio está parado en el nivel.
+    if (distancia <= 0.5) { probBase = 1; probAjustada = 1; }
     else if (sigma) {
       probBase = probToque(distancia, sigma);
       const s = Math.max(-1, Math.min(1, i.sesgoFlujo ?? 0));

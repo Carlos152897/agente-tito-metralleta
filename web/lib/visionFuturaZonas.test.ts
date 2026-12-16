@@ -59,10 +59,17 @@ describe('calcularZonas', () => {
     expect(z7050.puntaje).toBeCloseTo((2.5 + 2) * 1.25, 6);
     expect(z7050.etiqueta).toBe(`7,050 · ${Math.round(probToque(50, 30) * 100)}%`);
   });
-  it('tocado = 100% solo si se tocó después de marcarse', () => {
+  it('tocado no fija el % en 100: sigue siendo el de ahora desde el spot', () => {
     const velas = [{ t: ahora - 60_000, h: 7021, l: 7015 }];
     const antes = calcularZonas({ spot: 7000, ahoraMs: ahora, vencimientoMs: venc, straddleAtm: 24, niveles, velas, primeraMarca: { 7020: ahora - 120_000 } });
-    expect(antes.zonas.find(z => z.strike === 7020)!.probAjustada).toBe(1);
+    const z = antes.zonas.find(q => q.strike === 7020)!;
+    expect(z.tocado).toBe(true);
+    expect(z.probAjustada).toBeCloseTo(probToque(20, 30), 6);
+    // Se acerca el precio → sube; está parado en el nivel → 1.
+    const p = (spot: number) => calcularZonas({ spot, ahoraMs: ahora, vencimientoMs: venc, straddleAtm: 24, niveles, velas, primeraMarca: { 7020: ahora - 120_000 } }).zonas.find(q => q.strike === 7020)!.probAjustada!;
+    expect(p(7010)).toBeGreaterThan(p(7000));
+    expect(p(7010)).toBeLessThan(1);
+    expect(p(7020)).toBe(1);
     const despues = calcularZonas({ spot: 7000, ahoraMs: ahora, vencimientoMs: venc, straddleAtm: 24, niveles, velas, primeraMarca: { 7020: ahora } });
     expect(despues.zonas.find(z => z.strike === 7020)!.tocado).toBe(false);
   });

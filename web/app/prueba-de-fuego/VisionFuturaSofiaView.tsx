@@ -142,6 +142,7 @@ export interface ZonaVista {
   lado: "arriba" | "abajo";
   /** Probabilidad ajustada 0..1 (null = sin σ: zona sin %). */
   prob: number | null;
+  /** Ya se tocó hoy; `prob` sigue siendo la de ahora (volver a tocarlo). */
   tocado: boolean;
   /** 1 = débil, 2 = media, 3 = fuerte (grosor de los puntos). */
   nivel: 1 | 2 | 3;
@@ -315,8 +316,9 @@ export default function VisionFuturaSofiaView(p: Props) {
 
   // Etiquetas de niveles con acomodo sin choques: por prioridad (spot, imanes, GEX × lado, techo, piso, POC),
   // cada una prueba su renglón y luego ±17, ±34… px hasta no tocar a ninguna ya puesta.
+  // El % siempre es el de ahora; ✓ = ya se tocó hoy (el % es el de volver a tocarlo); "aquí" = el precio está en el nivel.
   // Zonas de interés: texto y ancho de su chip (pegado al strike) para que las otras etiquetas no lo tapen.
-  const zonaTxt = (z: ZonaVista) => (z.prob == null ? "—" : z.tocado ? "100% ✓" : `${Math.round(z.prob * 100)}%`);
+  const zonaTxt = (z: ZonaVista) => (z.prob == null ? "—" : z.prob >= 1 ? "aquí" : `${Math.round(z.prob * 100)}%`) + (z.tocado && !(z.prob != null && z.prob >= 1) ? " ✓" : "");
   const zonaChips = (p.zonas ?? []).filter((z) => inRange(z.strike)).map((z) => ({ y: yOf(z.strike), w: zonaTxt(z).length * 6 + 10 }));
   const chipsLayout = () => {
     type Ch = { key: string; x: number; w: number; y0: number; y: number; txt: string; color: string; dashed?: boolean };
@@ -522,7 +524,8 @@ export default function VisionFuturaSofiaView(p: Props) {
           let fueraArriba = 0, fueraAbajo = 0;
           return zs.map((z) => {
             const col = z.lado === "arriba" ? "#f97066" : "#12b76a";
-            const op = z.tocado ? 1 : Math.max(0.35, z.prob ?? 0.35);
+            const op = Math.max(0.35, z.prob ?? 0.35);
+            const enNivel = z.prob != null && z.prob >= 1;
             const txt = zonaTxt(z);
             const w = txt.length * 6 + 10;
             if (!inRange(z.strike)) {
@@ -545,10 +548,10 @@ export default function VisionFuturaSofiaView(p: Props) {
             return (
               <g key={`z${z.strike}`} opacity={op}>
                 {X.midR - x0 > 4 && (
-                  <line x1={x0} x2={X.midR} y1={y} y2={y} stroke={col} strokeWidth={r * 2} strokeLinecap="round" strokeDasharray={`0 ${z.tocado ? r * 2.6 : r * 4.5}`} />
+                  <line x1={x0} x2={X.midR} y1={y} y2={y} stroke={col} strokeWidth={r * 2} strokeLinecap="round" strokeDasharray={`0 ${enNivel ? r * 2.6 : r * 4.5}`} />
                 )}
-                <rect x={X.midL + 1} y={y - 7} width={w} height={14} rx={4} fill={z.tocado ? col : CHIP_BG} stroke={col} strokeWidth={1.1} />
-                <text x={X.midL + 1 + w / 2} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={z.tocado ? ON_FILL : col}>{txt}</text>
+                <rect x={X.midL + 1} y={y - 7} width={w} height={14} rx={4} fill={enNivel ? col : CHIP_BG} stroke={col} strokeWidth={1.1} />
+                <text x={X.midL + 1 + w / 2} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={enNivel ? ON_FILL : col}>{txt}</text>
                 <title>{z.detalle}</title>
               </g>
             );

@@ -1689,7 +1689,7 @@ export default function VisionFuturaTab() {
       nivel: z.puntaje >= (pts[1] ?? Infinity) ? 3 : z.puntaje >= (pts[3] ?? Infinity) ? 2 : 1,
       desde: (marcas[z.strike] ?? nowMs) / 1000,
       detalle: [
-        `Zona ${z.strike.toLocaleString("en-US")} (${z.lado})${z.tocado ? " · TOCADA ✓" : ""}`,
+        `Zona ${z.strike.toLocaleString("en-US")} (${z.lado})${z.tocado ? " · ya tocada hoy ✓ (el % es el de volver a tocarla desde el precio actual)" : ""}`,
         `Fuentes: ${z.fuentes.map((f) => NOMBRE_FUENTE[f]).join(" + ")}`,
         `Puntaje: ${z.puntaje.toFixed(2)} · distancia ${z.distancia.toFixed(1)} pts`,
         r.sigmaPts != null ? `σ hasta el vencimiento: ${r.sigmaPts.toFixed(1)} pts (${fuenteSigma})` : "Sin σ",
@@ -2118,7 +2118,7 @@ export default function VisionFuturaTab() {
           )}
           {zonasP2 && (
             <div style={{ fontSize: 12, margin: "0 0 6px", color: zonasP2.aviso ? "var(--amber-text)" : "var(--muted)" }}>
-              {zonasP2.aviso ?? <>Zonas % = probabilidad de <b>tocar</b> el strike antes del vencimiento (no de cerrar ahí), ajustada por el flujo de 15 min · σ {zonasP2.sigma?.toFixed(1)} pts ({zonasP2.fuenteSigma}) · {zonasP2.zonas.length} zonas de mayor interés · sin calibrar todavía. Pasa el mouse sobre el % para ver el detalle.</>}
+              {zonasP2.aviso ?? <>Zonas % = probabilidad de <b>tocar</b> el strike antes del vencimiento (no de cerrar ahí) desde el precio actual, ajustada por el flujo de 15 min · ✓ = ya se tocó hoy y el % es el de volver a tocarlo · σ {zonasP2.sigma?.toFixed(1)} pts ({zonasP2.fuenteSigma}) · {zonasP2.zonas.length} zonas de mayor interés · sin calibrar todavía. Pasa el mouse sobre el % para ver el detalle.</>}
             </div>
           )}
           <VisionFuturaSofiaView
