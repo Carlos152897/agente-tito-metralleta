@@ -75,7 +75,8 @@ export type LayerKey =
   | "imanes_sofia"
   | "iman_acumulado"
   | "iman_gex"
-  | "poc";
+  | "poc"
+  | "zonas";
 
 export const LAYERS: { key: LayerKey; label: string; color: string }[] = [
   { key: "precio", label: "Precio", color: "#2dd4bf" },
@@ -108,13 +109,15 @@ export const LAYERS: { key: LayerKey; label: string; color: string }[] = [
   { key: "iman_gex", label: "Imán GEX × lado", color: "#60a5fa" },
   // POC del día = precio con más volumen (Carlos, 18-nov-2026: "márcame el POC en naranja en el precio").
   { key: "poc", label: "POC (más volumen)", color: "#f97316" },
+  // Zonas de interés con probabilidad de toque (16-dic-2026, solo Prueba 2; lib/visionFuturaZonas.ts).
+  { key: "zonas", label: "Zonas %", color: "#f97066" },
 ];
 
 export const DEFAULT_LAYERS: Record<LayerKey, boolean> = {
   precio: true, posicionamiento: true, magneto: true, iman_positivo: true, iman_negativo: true,
   resistencia: true, piso: true, gamma_flip: false, max_pain: false, charm: false,
   dealers: false, rango_vix: false, historial: false, historial_ls: true, agresor: true, agresor_neto: false, vix: true, spreads: true, prima: true, inusuales_ms: true, premarket: true, volumen_delta: true,
-  iman_flujo: true, imanes_sofia: true, iman_acumulado: true, iman_gex: true, poc: true,
+  iman_flujo: true, imanes_sofia: true, iman_acumulado: true, iman_gex: true, poc: true, zonas: true,
 };
 
 const COLOR = Object.fromEntries(LAYERS.map((l) => [l.key, l.color])) as Record<LayerKey, string>;

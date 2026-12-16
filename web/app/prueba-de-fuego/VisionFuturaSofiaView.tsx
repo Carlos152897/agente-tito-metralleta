@@ -130,6 +130,25 @@ interface Props {
    * etiqueta (Prueba 2; Carlos, 2-dic: "en vez de una etiqueta de piso y techo, márcalo en el strike").
    */
   nivelesEnCelda?: boolean;
+  /**
+   * Zonas de interés con probabilidad de toque (solo Prueba 2; lib/visionFuturaZonas.ts): el % va pegado al
+   * strike, al inicio de la gráfica, y una línea de puntos desde que se marcó. Solo los strikes de mayor interés.
+   */
+  zonas?: ZonaVista[] | null;
+}
+
+export interface ZonaVista {
+  strike: number;
+  lado: "arriba" | "abajo";
+  /** Probabilidad ajustada 0..1 (null = sin σ: zona sin %). */
+  prob: number | null;
+  tocado: boolean;
+  /** 1 = débil, 2 = media, 3 = fuerte (grosor de los puntos). */
+  nivel: 1 | 2 | 3;
+  /** Segundos: desde cuándo está marcada (inicio de la línea de puntos). */
+  desde: number;
+  /** Texto de la tarjeta (fuentes, puntaje, distancia, σ, base y ajustada). */
+  detalle: string;
 }
 
 const nf = (v: number) => Math.round(v).toLocaleString("en-US");
@@ -296,6 +315,9 @@ export default function VisionFuturaSofiaView(p: Props) {
 
   // Etiquetas de niveles con acomodo sin choques: por prioridad (spot, imanes, GEX × lado, techo, piso, POC),
   // cada una prueba su renglón y luego ±17, ±34… px hasta no tocar a ninguna ya puesta.
+  // Zonas de interés: texto y ancho de su chip (pegado al strike) para que las otras etiquetas no lo tapen.
+  const zonaTxt = (z: ZonaVista) => (z.prob == null ? "—" : z.tocado ? "100% ✓" : `${Math.round(z.prob * 100)}%`);
+  const zonaChips = (p.zonas ?? []).filter((z) => inRange(z.strike)).map((z) => ({ y: yOf(z.strike), w: zonaTxt(z).length * 6 + 10 }));
   const chipsLayout = () => {
     type Ch = { key: string; x: number; w: number; y0: number; y: number; txt: string; color: string; dashed?: boolean };
     const want: Omit<Ch, "y" | "w">[] = [];
@@ -321,7 +343,10 @@ export default function VisionFuturaSofiaView(p: Props) {
     const hits = (a: { x: number; w: number; y: number }) => placed.some((b) => a.x < b.x + b.w + 3 && b.x < a.x + a.w + 3 && Math.abs(a.y - b.y) < 17);
     for (const c of want) {
       const w = c.txt.length * (c.dashed ? 5.4 : 5.6) + 14;
-      const x = Math.min(c.x, X.midR + 2 - w);
+      // Zonas % (Prueba 2): su % va pegado al strike al inicio de la gráfica; las etiquetas que empiezan ahí
+      // (Magneto, POC) se recorren a la derecha del % en ese renglón en vez de taparlo.
+      const z = c.x <= X.midL + 4 ? zonaChips.find((q) => Math.abs(q.y - c.y0) < ROW) : undefined;
+      const x = Math.min(z ? X.midL + 1 + z.w + 4 : c.x, X.midR + 2 - w);
       let y = c.y0;
       for (let step = 0; step < 40; step++) {
         const off = step === 0 ? 0 : (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 17;
@@ -490,6 +515,45 @@ export default function VisionFuturaSofiaView(p: Props) {
             </circle>
           );
         })}
+        {/* Zonas de interés (Prueba 2): % pegado al strike + línea de puntos desde que se marcó. */}
+        {(() => {
+          const zs = p.zonas ?? [];
+          if (!zs.length || n === 0) return null;
+          let fueraArriba = 0, fueraAbajo = 0;
+          return zs.map((z) => {
+            const col = z.lado === "arriba" ? "#f97066" : "#12b76a";
+            const op = z.tocado ? 1 : Math.max(0.35, z.prob ?? 0.35);
+            const txt = zonaTxt(z);
+            const w = txt.length * 6 + 10;
+            if (!inRange(z.strike)) {
+              const up = z.strike > p.rows[0].strike;
+              const i = up ? fueraArriba++ : fueraAbajo++;
+              const x = X.midL + 2 + i * 96, y = up ? HEAD + 9 : HEAD + n * ROW - 9;
+              const t2 = `${up ? "▲" : "▼"} ${nf(z.strike)} · ${txt}`;
+              const w2 = t2.length * 5.8 + 10;
+              return (
+                <g key={`z${z.strike}`} opacity={op}>
+                  <rect x={x} y={y - 7} width={w2} height={14} rx={7} fill={CHIP_BG} stroke={col} strokeWidth={1} strokeDasharray="2 2" />
+                  <text x={x + w2 / 2} y={y + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={col}>{t2}</text>
+                  <title>{z.detalle}</title>
+                </g>
+              );
+            }
+            const y = yOf(z.strike);
+            const x0 = Math.max(X.midL + w + 4, xT(Math.max(open, Math.min(close, z.desde))));
+            const r = z.nivel === 3 ? 2.6 : z.nivel === 2 ? 2 : 1.4;
+            return (
+              <g key={`z${z.strike}`} opacity={op}>
+                {X.midR - x0 > 4 && (
+                  <line x1={x0} x2={X.midR} y1={y} y2={y} stroke={col} strokeWidth={r * 2} strokeLinecap="round" strokeDasharray={`0 ${z.tocado ? r * 2.6 : r * 4.5}`} />
+                )}
+                <rect x={X.midL + 1} y={y - 7} width={w} height={14} rx={4} fill={z.tocado ? col : CHIP_BG} stroke={col} strokeWidth={1.1} />
+                <text x={X.midL + 1 + w / 2} y={y + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={z.tocado ? ON_FILL : col}>{txt}</text>
+                <title>{z.detalle}</title>
+              </g>
+            );
+          });
+        })()}
         {/* Ahora */}
         <line x1={nowX} x2={nowX} y1={HEAD} y2={HEAD + n * ROW} stroke="#4a5574" strokeDasharray="2 3" />
         {/* Líneas de spot, Imán + y GEX × lado */}

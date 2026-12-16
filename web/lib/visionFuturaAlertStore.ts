@@ -9,7 +9,7 @@
 
 import { MONEY_TUNING, readMoney, stepAgo, type MoneyReading, type MoneyRow, type MoneyTrade } from "./visionFuturaMoneyFlow";
 import { premiumNewMoney, premiumSeries } from "./visionFuturaPremium";
-import { evaluateLottos, lecturaAt, lottoExitsFrom, lottoTradeFrom, minutesToClose, settleLottoWithRule, type LottoIdea, type LottoQuote, type LottoTrade } from "./visionFuturaLottos";
+import { atmStraddle, evaluateLottos, lecturaAt, lottoExitsFrom, lottoTradeFrom, minutesToClose, settleLottoWithRule, type LottoIdea, type LottoQuote, type LottoTrade } from "./visionFuturaLottos";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { loadVisionFutura, type VisionFuturaPayload } from "./visionFuturaData";
@@ -286,6 +286,7 @@ export async function runVisionFuturaCycle(now: Date, radius: number, instrument
   }
   // ── Lottos al cierre (lib/visionFuturaLottos.ts): desde las 15:00, solo 0DTE y sesión de día ──
   const quotes: LottoQuote[] = (payload.optionQuotes ?? []).map((q) => ({ type: q.type, strike: q.strike, bid: q.bid, ask: q.ask, real: true }));
+  payload.straddleAtm = atmStraddle(quotes, payload.spot.spx); // σ de las Zonas (Prueba 2)
   delete payload.optionQuotes; // no viaja al navegador
   const zeroDte = payload.expiration === marketDateStr(now) && !instrumentOf(inst).night;
   const nyMin = 16 * 60 - minutesToClose(t);

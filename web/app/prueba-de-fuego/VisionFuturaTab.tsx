@@ -56,7 +56,8 @@ import { backupPositions, buildLadder, fmtPrueba, hasAggressor, keepPrevious, PR
 import VisionFuturaPruebaPanel from "./VisionFuturaPruebaPanel";
 import { analyzePremarket } from "@/lib/visionFuturaPremarketChart";
 import { unusualDots } from "@/lib/visionFuturaMultiExp";
-import VisionFuturaSofiaView, { type Accion, type SofiaStrikeData } from "./VisionFuturaSofiaView";
+import VisionFuturaSofiaView, { type Accion, type SofiaStrikeData, type ZonaVista } from "./VisionFuturaSofiaView";
+import { calcularZonas, type FuenteNivel, type NivelEntrada } from "@/lib/visionFuturaZonas";
 import { pesarPorDelta } from "@/lib/visionFuturaPrueba2";
 import VisionFuturaChart, { DEFAULT_LAYERS, LAYERS, type CandleBar, type HistoryPoint, type LayerKey, type PruebaChart, type VixStrip } from "./VisionFuturaChart";
 import type { ConvertedLevel, DealerLevel, KeyLevel, KeyLevelKind, VisionFuturaReport, VisionStrikeRow } from "@/lib/visionFutura";
@@ -159,6 +160,8 @@ const ZOOMS: { min: number | null; label: string }[] = [
 
 interface VisionData extends VisionFuturaReport {
   instrument?: InstrumentId;
+  /** Straddle ATM del vencimiento (σ de las Zonas de Prueba 2). Solo en vivo. */
+  straddleAtm?: { strike: number; price: number } | null;
   /** Solo NQ: GEX de QQQ pasado a strikes del NDX (Imán GEX × lado). */
   etfGex?: { strike: number; netGex: number }[];
   labels?: InstrumentLabels;
@@ -432,6 +435,30 @@ function claseP4(inst: string): P4Clase {
   if (inst === "SPY" || inst === "QQQ" || inst === "IWM" || inst === "GLD" || inst === "USO") return "etf";
   return "accion";
 }
+// ── Zonas de interés (Prueba 2, 16-dic-2026): primera marca de cada strike por día, en localStorage ──
+const ZONAS_LS = "visionary.visionFutura.zonasMarcas";
+function marcasZonas(inst: string, fecha: string): Record<number, number> {
+  try {
+    const all = JSON.parse(localStorage.getItem(ZONAS_LS) ?? "{}") as Record<string, Record<number, number>>;
+    return all[`${inst}|${fecha}`] ?? {};
+  } catch { return {}; }
+}
+function guardarMarcasZonas(inst: string, fecha: string, marcas: Record<number, number>) {
+  try {
+    const all = JSON.parse(localStorage.getItem(ZONAS_LS) ?? "{}") as Record<string, Record<number, number>>;
+    // Solo los últimos 5 días (no crece sin fin).
+    const keep = Object.keys(all).filter((k) => k.split("|")[1] >= new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10));
+    const out: Record<string, Record<number, number>> = Object.fromEntries(keep.map((k) => [k, all[k]]));
+    out[`${inst}|${fecha}`] = marcas;
+    localStorage.setItem(ZONAS_LS, JSON.stringify(out));
+  } catch { /* sin localStorage: las zonas siguen, solo sin "tocado" desde la marca */ }
+}
+const NOMBRE_FUENTE: Record<FuenteNivel, string> = {
+  magneto: "Magneto", imanMas: "Imán +", imanMenos: "Imán −", techo: "Techo", piso: "Piso", flip: "Gamma flip",
+  maxPain: "Max pain", charmMas: "Charm +", charmMenos: "Charm −", dealerTecho: "Dealers techo", dealerPiso: "Dealers piso",
+  poc: "POC", flujo: "Imán GEX × lado",
+};
+
 const p4InputCache = new WeakMap<Prueba4Response, P4Input>();
 function p4Input(r: Prueba4Response): P4Input {
   const c = p4InputCache.get(r);
@@ -1581,6 +1608,97 @@ export default function VisionFuturaTab() {
     });
   })();
 
+  // ── Zonas de interés con probabilidad de toque (Carlos, 16-dic: "ponme este prompt en Prueba 2… el porcentaje
+  // a un lado del strike, solo los strikes de mayor interés"). Motor: lib/visionFuturaZonas.ts. Solo Prueba 2.
+  const zonasP2 = (() => {
+    // Prueba 3 y 4 también (Carlos, 16-dic: "ponlo en prueba 3 y 4"), cada una con SUS niveles.
+    if ((ladder !== "prueba2" && ladder !== "prueba3" && ladder !== "prueba4") || !layers.zonas) return null;
+    const spot = view.spot.spx;
+    const exp = pruebaExp ?? data?.expiration;
+    if (!(spot > 0) || !exp) return null;
+    const nowMs = tick ? cursorSec * 1000 : Date.now();
+    const near = view.rows.filter((r) => Math.abs(r.spx - spot) <= 100 * scale);
+    const maxGex = Math.max(1, ...near.map((r) => Math.abs(r.netGex)));
+    const gexF = (k: number) => {
+      const r = view.rows.find((x) => Math.abs(x.spx - k) < 1e-6);
+      return r ? Math.min(1, Math.abs(r.netGex) / maxGex) : 0.5;
+    };
+    const niveles: NivelEntrada[] = [];
+    const add = (strike: number | null | undefined, fuente: FuenteNivel, fuerza = 1) => {
+      if (strike != null && Number.isFinite(strike)) niveles.push({ strike, fuente, fuerza });
+    };
+    for (const k of view.keyLevels) {
+      if (k.kind === "magneto") add(k.spx, "magneto");
+      else if (k.kind === "resistencia") add(k.spx, "techo", gexF(k.spx));
+      else if (k.kind === "piso") add(k.spx, "piso", gexF(k.spx));
+      else if (k.kind === "gamma_flip") add(k.spx, "flip");
+      else if (k.kind === "max_pain") add(k.spx, "maxPain");
+      else if (k.kind === "charm") add(k.spx, k.label.includes("+") ? "charmMas" : "charmMenos");
+    }
+    if (ladder === "prueba4") {
+      // Prueba 4: Imán ± = perfil gamma; piso / techo = charm (los que pinta la vista).
+      if (p4Calc) {
+        add(p4Calc.imanPos?.strike, "imanMas");
+        add(p4Calc.imanNeg?.strike, "imanMenos");
+        for (const c of p4Calc.charm.pisos) add(c.strike, "charmMas");
+        for (const c of p4Calc.charm.techos) add(c.strike, "charmMenos");
+      }
+    } else {
+      // Techo / Piso que pinta la vista (celda verde / morada).
+      add(pruebaView?.ladder.techos[0]?.strike, "techo");
+      add(pruebaView?.ladder.pisos[0]?.strike, "piso");
+      // Imán + / − de la vista (Prueba 2: Imán Referencia; Prueba 3: dinero grande) e Imán GEX × lado como imán de flujo.
+      add(sofiaMagnets?.now.pos?.strike, "imanMas");
+      add(sofiaMagnets?.now.neg?.strike, "imanMenos");
+      add(gexMagnets?.pos?.strike, "flujo");
+      add(gexMagnets?.neg?.strike, "flujo");
+    }
+    const maxPrem = Math.max(1, ...view.dealerLevels.map((d) => Math.abs(d.premium)));
+    for (const d of view.dealerLevels) add(d.spx, d.role === "resistencia" ? "dealerTecho" : "dealerPiso", Math.abs(d.premium) / maxPrem);
+    add(analyzePremarket(chartCandles.filter((c) => c.time < (tick ? cursorSec : Infinity))).poc, "poc");
+    // Sesgo del agresor de 15 min (−1 ventas … +1 compras hacia arriba): calls compradas y puts vendidas empujan ↑.
+    let sesgo: number | null = null;
+    if (vol && !isNightInst) {
+      const toT = tick ? Math.floor(cursorSec / 60) * 60 : vol.asOfT;
+      let up = 0, tot = 0;
+      for (const mins of vol.minutes.values()) for (const m of mins) {
+        if (m.t < toT - 900 || m.t >= toT) continue;
+        up += (m.cA - m.cB) - (m.pA - m.pB);
+        tot += m.cA + m.cB + m.pA + m.pB;
+      }
+      sesgo = tot > 0 ? up / tot : null;
+    }
+    const fecha = tick ? null : todayNy();
+    const marcas = fecha ? marcasZonas(inst, fecha) : {};
+    const r = calcularZonas({
+      spot, ahoraMs: nowMs, vencimientoMs: expirySec(exp) * 1000,
+      straddleAtm: tick ? null : data?.straddleAtm?.price ?? null,
+      vix: view.vix?.last ?? null,
+      niveles,
+      velas: chartCandles.map((c) => ({ t: c.time * 1000, h: c.high, l: c.low })),
+      primeraMarca: marcas, sesgoFlujo: sesgo, paso: gridStep,
+    });
+    if (fecha) {
+      const nuevas = r.zonas.filter((z) => marcas[z.strike] == null);
+      if (nuevas.length) guardarMarcasZonas(inst, fecha, { ...marcas, ...Object.fromEntries(nuevas.map((z) => [z.strike, nowMs])) });
+    }
+    const pts = [...r.zonas].map((z) => z.puntaje).sort((a, b) => b - a);
+    const fuenteSigma = r.fuenteSigma === "straddle" ? `straddle ATM ${data?.straddleAtm?.strike ?? ""} $${data?.straddleAtm?.price?.toFixed(2) ?? ""}` : r.fuenteSigma === "vix" ? `VIX ${view.vix?.last?.toFixed(2) ?? ""}` : r.fuenteSigma === "iv" ? "IV ATM" : "ninguna";
+    const zonas: ZonaVista[] = r.zonas.map((z) => ({
+      strike: z.strike, lado: z.lado, prob: z.probAjustada, tocado: z.tocado,
+      nivel: z.puntaje >= (pts[1] ?? Infinity) ? 3 : z.puntaje >= (pts[3] ?? Infinity) ? 2 : 1,
+      desde: (marcas[z.strike] ?? nowMs) / 1000,
+      detalle: [
+        `Zona ${z.strike.toLocaleString("en-US")} (${z.lado})${z.tocado ? " · TOCADA ✓" : ""}`,
+        `Fuentes: ${z.fuentes.map((f) => NOMBRE_FUENTE[f]).join(" + ")}`,
+        `Puntaje: ${z.puntaje.toFixed(2)} · distancia ${z.distancia.toFixed(1)} pts`,
+        r.sigmaPts != null ? `σ hasta el vencimiento: ${r.sigmaPts.toFixed(1)} pts (${fuenteSigma})` : "Sin σ",
+        z.probBase != null ? `Prob. de TOCAR (no de cerrar): base ${Math.round(z.probBase * 100)}% · ajustada por flujo ${Math.round((z.probAjustada ?? 0) * 100)}%${sesgo != null ? ` (sesgo 15 min ${sesgo >= 0 ? "+" : ""}${sesgo.toFixed(2)})` : ""}` : "",
+      ].filter(Boolean).join("\n"),
+    }));
+    return { zonas, aviso: r.aviso, sigma: r.sigmaPts, fuenteSigma };
+  })();
+
   return (
     <VisionLabelsContext.Provider value={labels}>
     <FutureFirstContext.Provider value={{ on: inst === "NQ", label: labels.future, basis: tick ? null : view.conversion.esBasis ?? null }}>
@@ -1841,7 +1959,7 @@ export default function VisionFuturaTab() {
           </div>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-          {LAYERS.filter((l) => l.key !== "posicionamiento" && l.key !== "magneto" && l.key !== "agresor_neto" && (!isPrueba || (ladder === "prueba4" ? PRUEBA4_LAYERS : isP2 ? PRUEBA2_LAYERS : PRUEBA_LAYERS).has(l.key))).map((l) => {
+          {LAYERS.filter((l) => l.key !== "posicionamiento" && l.key !== "magneto" && l.key !== "agresor_neto" && (l.key === "zonas" ? ladder === "prueba2" || ladder === "prueba3" || ladder === "prueba4" : !isPrueba || (ladder === "prueba4" ? PRUEBA4_LAYERS : isP2 ? PRUEBA2_LAYERS : PRUEBA_LAYERS).has(l.key))).map((l) => {
             const on = layers[l.key];
             return (
               <button
@@ -1998,6 +2116,11 @@ export default function VisionFuturaTab() {
               )}
             </div>
           )}
+          {zonasP2 && (
+            <div style={{ fontSize: 12, margin: "0 0 6px", color: zonasP2.aviso ? "var(--amber-text)" : "var(--muted)" }}>
+              {zonasP2.aviso ?? <>Zonas % = probabilidad de <b>tocar</b> el strike antes del vencimiento (no de cerrar ahí), ajustada por el flujo de 15 min · σ {zonasP2.sigma?.toFixed(1)} pts ({zonasP2.fuenteSigma}) · {zonasP2.zonas.length} zonas de mayor interés · sin calibrar todavía. Pasa el mouse sobre el % para ver el detalle.</>}
+            </div>
+          )}
           <VisionFuturaSofiaView
             rows={(() => {
               const spot = view.spot.spx;
@@ -2036,6 +2159,7 @@ export default function VisionFuturaTab() {
             gammaTotal={ladder === "prueba4" ? p4Calc?.netGex ?? null : ladder === "prueba" || isP2 ? view.netGex ?? null : null}
             gexLado={ladder !== "prueba4" && isP2 && layers.iman_gex ? gexMagnets : null}
             nivelesEnCelda={isP2 || ladder === "prueba"}
+            zonas={zonasP2?.zonas ?? null}
             // Prueba 2 (Carlos, 2-dic 13:57: "tenemos que mejorar los posicionamientos… 7,385, 7,380, 7,375,
             // 7,370 y 7,430 SofIA los tiene morados"): barras = flujo estricto de /prueba2 (contratos netos del
             // día). Contra SofIA 13:56 (15 strikes): estricto 10/15 vs volumen completo 7/15. Respaldo: volumen.

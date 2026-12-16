@@ -64,6 +64,8 @@ export interface ExpirationChip {
 export interface VisionFuturaPayload extends VisionFuturaReport {
   /** Cotizaciones de tastytrade del vencimiento (uso interno del ciclo: lottos). No se envían al navegador. */
   optionQuotes?: SpreadQuoteRow[];
+  /** Straddle ATM del vencimiento (medio call + put), para la σ de las Zonas de Prueba 2. Sí viaja al navegador. */
+  straddleAtm?: { strike: number; price: number } | null;
   instrument: InstrumentId;
   labels: InstrumentLabels;
   /** Escala de los umbrales en puntos (1 = SPX). */
