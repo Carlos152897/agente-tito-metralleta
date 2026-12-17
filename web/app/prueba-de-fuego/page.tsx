@@ -39,19 +39,36 @@ export default function PruebaDeFuegoPage() {
     migrateLegacyKey("tito.pruebaDeFuego.tab", KEY_TAB);
     // Link con ?vf=SPY (VisionFutura con su instrumento): esa pestaña del navegador abre VisionFutura,
     // sin importar lo que se eligió en otra pestaña (Carlos, 10-nov: SPX y SPY a la vez).
-    if (new URLSearchParams(window.location.search).get("vf")) {
+    const params = new URLSearchParams(window.location.search);
+    // Performance se abre en su propia pestaña del navegador (Carlos, 17-dic) con ?tab=performance.
+    if (params.get("tab") === "performance") {
+      setTab("PERFORMANCE");
+      return;
+    }
+    if (params.get("vf")) {
       setTab("VISION_FUTURA");
       return;
     }
     const saved = window.localStorage.getItem(KEY_TAB);
-    if (VISIBLE_TABS.includes(saved as Tab)) {
+    // PERFORMANCE no se restaura: vive en su propia pestaña del navegador.
+    if (VISIBLE_TABS.includes(saved as Tab) && saved !== "PERFORMANCE") {
       setTab(saved as Tab);
     }
   }, []);
 
   const pickTab = (t: Tab) => {
+    // Performance: se abre en otra pestaña del navegador; esta se queda donde estaba.
+    if (t === "PERFORMANCE") {
+      if (tab !== "PERFORMANCE") window.open("/prueba-de-fuego?tab=performance", "_blank");
+      return;
+    }
     setTab(t);
     window.localStorage.setItem(KEY_TAB, t);
+    // Si esta pestaña era la de Performance, se quita ?tab= para no volver ahí al recargar.
+    {
+      const u = new URL(window.location.href);
+      if (u.searchParams.has("tab")) { u.searchParams.delete("tab"); window.history.replaceState(null, "", u); }
+    }
     // Al salir de VisionFutura se quita ?vf= del link (si no, al recargar volvería a VisionFutura).
     if (t !== "VISION_FUTURA") {
       const u = new URL(window.location.href);
