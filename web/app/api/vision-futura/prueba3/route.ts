@@ -21,7 +21,7 @@ const ceros = (): Record<StructureKind, number> => ({ suelta: 0, credit_put: 0, 
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const inst = (url.searchParams.get("inst") ?? "SPX").toUpperCase();
-  if (!pruebaSupported(inst)) return NextResponse.json({ error: "Prueba 3 no está disponible en modo noche (MarketSnack no trae las opciones de CME)." }, { status: 400 });
+  if (!pruebaSupported(inst)) return NextResponse.json({ error: "Visión Ballenas no está disponible en modo noche (MarketSnack no trae las opciones de CME)." }, { status: 400 });
   const msSym = instrumentOf(inst).msTicker;
   const expQ = url.searchParams.get("exp");
   const exp = expQ && /^\d{4}-\d{2}-\d{2}$/.test(expQ) ? expQ : null;

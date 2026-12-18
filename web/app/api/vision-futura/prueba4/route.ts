@@ -69,7 +69,7 @@ const fechaNy = (sec: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "A
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
   const inst = (q.get("inst") ?? "SPX").toUpperCase();
-  if (!pruebaSupported(inst)) return NextResponse.json({ error: "Prueba 4 no está disponible en modo noche." }, { status: 400 });
+  if (!pruebaSupported(inst)) return NextResponse.json({ error: "Visión Pro no está disponible en modo noche." }, { status: 400 });
   const date = q.get("date");
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     const saved = leerDiaPrueba4(inst, date);

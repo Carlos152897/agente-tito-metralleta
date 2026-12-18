@@ -142,8 +142,10 @@ const PRUEBA_LAYERS = new Set<LayerKey>(["precio", "agresor", "iman_gex", "poc",
  *  (regla del video de SofIA), no el acumulado del día que se quedaba pegado (Carlos, 2-dic). */
 const PRUEBA2_LAYERS = new Set<LayerKey>([...PRUEBA_LAYERS, "imanes_sofia"]);
 /** Prueba 4 (réplica de Sofía): sus interruptores = precio, muros (agresor), imán y charm. */
-const PRUEBA4_LAYERS = new Set<LayerKey>(["precio", "agresor", "imanes_sofia", "charm"]);
-const PRUEBA4_NOTA = "Prueba 4 · réplica de Sof.IA Agent con todo el volumen al ask / al bid de tastytrade (velas de 1 min) y griegas Black-Scholes con la IV de cada strike. GEX (izquierda) = GEX por volumen, calls + / puts −; Γ total = Net GEX. Barras = posicionamiento long/short (delta neto de los tomadores). Ventas / Compras = contratos netos de la sesión (calls + puts, al ask − al bid), ▲▼ vs 1 min. Imán + / Imán − = mayor / menor flujo neto de gamma a ±50 pts (empate: el más cercano). Piso / Techo = charm (+ abajo / − arriba, ±40 pts).";
+// Inusuales (Carlos, 18-dic: "agrega inusuales para prueba 4 y ponlo para activarlo cuando yo quiera así como
+// prueba 3"): puntos de MarketSnack + ◆ de volumen delta, cada uno con su interruptor.
+const PRUEBA4_LAYERS = new Set<LayerKey>(["precio", "agresor", "imanes_sofia", "charm", "inusuales_ms", "volumen_delta"]);
+const PRUEBA4_NOTA = "Visión Pro · réplica de Sof.IA Agent con todo el volumen al ask / al bid de tastytrade (velas de 1 min) y griegas Black-Scholes con la IV de cada strike. GEX (izquierda) = GEX por volumen, calls + / puts −; Γ total = Net GEX. Barras = posicionamiento long/short (delta neto de los tomadores). Ventas / Compras = contratos netos de la sesión (calls + puts, al ask − al bid), ▲▼ vs 1 min. Imán + / Imán − = mayor / menor flujo neto de gamma a ±50 pts (empate: el más cercano). Piso / Techo = charm (+ abajo / − arriba, ±40 pts).";
 /** Vista Prueba: refresco del flujo trade por trade. */
 const PRUEBA_REFRESH_MS = 15_000;
 /** Un piso/techo que deja de ser clave se desvanece en este tiempo en vez de desaparecer de golpe. */
@@ -489,7 +491,19 @@ function prueba4Calc(r: Prueba4Response, inst: string, spot: number, toT: number
     override.set(o.strike, {
       bar: o.delta, accion: a.accion, accionN: a.n,
       neto: o.netCalls + o.netPuts, netoPrev: pv ? pv.netCalls + pv.netPuts : 0,
+      // Dirección de lo que entró en el último minuto: calls netas que suben empujan arriba, puts abajo.
+      empuje: (o.netCalls - (pv?.netCalls ?? 0)) - (o.netPuts - (pv?.netPuts ?? 0)),
     });
+  }
+  // Última hora (desde 15:00 NY): empuje acumulado por strike = (calls − puts netas) ahora − a las 15:00.
+  const desde = r.sessionOpen + 330 * 60;
+  const empujeHora = new Map<number, number>();
+  if (toT >= desde) {
+    const p15 = new Map(perfilP4(inp, spot, desde).map((o) => [o.strike, o] as [number, P4Strike]));
+    for (const o of perfil) {
+      const b = p15.get(o.strike);
+      empujeHora.set(o.strike, (o.netCalls - o.netPuts) - (b ? b.netCalls - b.netPuts : 0));
+    }
   }
   const hKey = `${r.inst}|${r.fecha}|${r.asOfT}|${toT}`;
   let historia = p4HistCache.get(hKey);
@@ -502,7 +516,7 @@ function prueba4Calc(r: Prueba4Response, inst: string, spot: number, toT: number
   const ng = (t: number) => netGexBn(perfilP4(inp, spot, t));
   const net = netGexBn(perfil);
   return {
-    perfil, charm, override,
+    perfil, charm, override, empujeHora,
     imanes: {
       pos: im.pos ? { strike: im.pos.strike, fuerza: Math.round(im.pos.netCalls + im.pos.netPuts) } : null,
       neg: im.neg ? { strike: im.neg.strike, fuerza: Math.round(-(im.neg.netCalls + im.neg.netPuts)) } : null,
@@ -516,7 +530,7 @@ function prueba4Calc(r: Prueba4Response, inst: string, spot: number, toT: number
 
 export default function VisionFuturaTab() {
   const [radius, setRadius] = useState<number>(60);
-  const [ladder, setLadder] = useState<LadderMode>(SHOW_LONGSHORT ? "longshort" : "prueba");
+  const [ladder, setLadder] = useState<LadderMode>(SHOW_LONGSHORT ? "longshort" : "prueba4");
   // "Prueba 2" (Carlos, 2-dic-2026): MISMA escalera que Prueba (velas, Magneto…), barras/agresor de /api/vision-futura/prueba2.
   const isPrueba = ladder === "prueba" || ladder === "prueba2" || ladder === "prueba3" || ladder === "prueba4";
   /** Prueba 3 (9-dic) es Prueba 2 con el flujo filtrado: misma escalera y reglas, solo cambia la fuente. */
@@ -639,12 +653,15 @@ export default function VisionFuturaTab() {
       const savedLadder = window.localStorage.getItem(KEY_LADDER);
       // Prueba 2 vive en su propia pestaña del navegador (?vista=prueba2); no se restaura desde lo guardado.
       const vistaQ = new URLSearchParams(window.location.search).get("vista");
-      if (vistaQ === "prueba2" || vistaQ === "prueba3" || vistaQ === "prueba4") {
-        setLadder(vistaQ);
-        // Imán GEX × lado e Imán Referencia prendidos de entrada en la pestaña de Prueba 2; sus chips los apagan.
-        setLayers((prev) => ({ ...prev, iman_gex: true, imanes_sofia: true }));
-      }
-      else if (savedLadder === "gamma" || savedLadder === "neto" || savedLadder === "prueba") setLadder(savedLadder);
+      // Solo quedan Visión Ballenas (prueba3) y Visión Pro (prueba4) (Carlos, 18-dic: fuera Prueba, Prueba 2,
+      // Gamma y Neto). Orden: ?vista= del enlace, luego la última vista guardada, si no Visión Pro.
+      // Un enlace viejo de Prueba 2 abre Visión Pro.
+      const vistaInicial: LadderMode = vistaQ === "prueba3" ? "prueba3"
+        : vistaQ === "prueba2" || vistaQ === "prueba4" ? "prueba4"
+        : savedLadder === "prueba3" ? "prueba3" : "prueba4";
+      setLadder(vistaInicial);
+      // Imán GEX × lado e Imán Referencia prendidos de entrada; sus chips los apagan.
+      setLayers((prev) => ({ ...prev, iman_gex: true, imanes_sofia: true }));
       const savedPw = window.localStorage.getItem(KEY_PRUEBA_WIN);
       const pw = PRUEBA_WINDOWS.find((x) => String(x) === savedPw);
       if (pw != null) setPruebaWin(pw);
@@ -1008,16 +1025,17 @@ export default function VisionFuturaTab() {
   const pickLadder = (m: LadderMode) => {
     // Prueba 2 (Carlos, 2-dic): se abre en OTRA pestaña del navegador con el mismo instrumento; si el
     // navegador bloquea la ventana, se abre aquí. En esa pestaña, elegir otra vista quita ?vista=.
+    // Con solo Visión Ballenas y Visión Pro (18-dic) se cambia en la MISMA pestaña y se guarda la elección.
     if (m === "prueba2" || m === "prueba3" || m === "prueba4") {
       if (ladder === m) return;
-      let win: Window | null = null;
+      setLadder(m);
       try {
+        window.localStorage.setItem(KEY_LADDER, m);
         const u = new URL(window.location.href);
         u.searchParams.set("vf", inst);
         u.searchParams.set("vista", m);
-        win = window.open(u.toString(), "_blank");
+        window.history.replaceState(null, "", u);
       } catch { /* ignorar */ }
-      if (!win) setLadder(m);
       return;
     }
     setLadder(m);
@@ -1027,6 +1045,14 @@ export default function VisionFuturaTab() {
       if (u.searchParams.has("vista")) { u.searchParams.delete("vista"); window.history.replaceState(null, "", u); }
     } catch { /* ignorar */ }
   };
+  // Modo noche (/ES, /NQ): Visión Pro y Ballenas no tienen flujo de MarketSnack → la escalera pasa sola a Gamma
+  // (ya sin botón, 18-dic) y al volver a un instrumento de día regresa a la última vista elegida.
+  const diaLadderRef = useRef<LadderMode>("prueba4");
+  useEffect(() => {
+    const noche = NIGHT_IDS.includes(inst as InstrumentId);
+    if (noche && (ladder === "prueba3" || ladder === "prueba4")) { diaLadderRef.current = ladder; setLadder("gamma"); }
+    else if (!noche && ladder === "gamma") setLadder(diaLadderRef.current);
+  }, [inst, ladder]);
   useEffect(() => {
     if (ladder === "prueba" && pruebaWin === 1) setPruebaWin(15);
   }, [ladder, pruebaWin]);
@@ -1520,9 +1546,12 @@ export default function VisionFuturaTab() {
   })();
   // ── Prueba 4: réplica de Sofía (imanes, muro, long/short, GEX por volumen, charm) ──
   if (ladder === "prueba4") p4SpotRef.current = view.spot.spx;
+  // Visión Pro, última hora (Carlos, 18-dic): desde las 15:00 NY (330 min después de la apertura) Piso / Techo
+  // salen solos aunque el interruptor de charm esté apagado, con círculo, y ▲ / ▼ donde entran muchos contratos.
   const p4Calc = ladder === "prueba4" && p4
     ? prueba4Calc(p4, inst, view.spot.spx, tick ? Math.floor(cursorSec / 60) * 60 : p4.asOfT, chartCandles)
     : null;
+  const p4UltimaHora = ladder === "prueba4" && !NIGHT_IDS.includes(inst) && !!p4Calc && p4Calc.empujeHora.size > 0;
   const cumMagnets = magnetsFor(layers.iman_acumulado, CUMULATIVE_MAGNET_TUNING, "día");
   // Imán GEX × lado (capturas de SofIA 12-nov): fuerza = |GEX neto| del strike, lado = agresor de 5 min.
   // Lado del Imán GEX × lado en vivo (1-dic, Carlos: "imán GEX × lado no sale"): al abrir, tastytrade pasa
@@ -1896,12 +1925,8 @@ export default function VisionFuturaTab() {
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <div className="view-toggle">
             {SHOW_LONGSHORT && <button className={ladder === "longshort" ? "active" : ""} onClick={() => pickLadder("longshort")} title="Barras de posicionamiento: verde = apuestas arriba, morado = apuestas abajo">Long/Short</button>}
-            <button className={ladder === "gamma" ? "active" : ""} onClick={() => pickLadder("gamma")} title="Barras de GEX neto por strike: verde = frena el precio, rojo = lo acelera">Gamma</button>
-            <button className={ladder === "neto" ? "active" : ""} onClick={() => pickLadder("neto")} title="Una barra neta por strike del periodo: verde → Long (calls compradas + puts vendidas), morada ← Short; tenue = poco dinero">Neto</button>
-            <button className={ladder === "prueba" ? "active" : ""} onClick={() => pickLadder("prueba")} title="Fórmula oficial sobre el flujo trade por trade: delta $ × apertura, spreads en su strike vendido; verde → LARGO, roja ← CORTO; pisos celestes y techos amarillos">Prueba</button>
-            <button className={ladder === "prueba2" ? "active" : ""} onClick={() => pickLadder("prueba2")} title="Prueba 2: la misma escalera de Prueba (velas, Magneto, pisos/techos) con barras y agresor estrictos: solo trades en el ask (compra) o en el bid (venta), los del medio se ignoran; contratos netos sin agrupar spreads">Prueba 2</button>
-            <button className={ladder === "prueba3" ? "active" : ""} onClick={() => pickLadder("prueba3")} title="Prueba 3: solo el dinero grande y lo que queda en manos de los market makers. Misma escalera que Prueba 2, pero sin ruido: prima mínima, contratos mínimos, solo aperturas y sin spreads">Prueba 3</button>
-            <button className={ladder === "prueba4" ? "active" : ""} onClick={() => pickLadder("prueba4")} title="Prueba 4: réplica de Sof.IA Agent. Imán + / Imán − = mayor / menor flujo neto de gamma a ±50 pts; muro de compras y ventas, long/short por delta, GEX por volumen y charm, con todo el volumen al ask/bid de tastytrade">Prueba 4</button>
+            <button className={ladder === "prueba3" ? "active" : ""} onClick={() => pickLadder("prueba3")} title="Visión Ballenas: solo el dinero grande y lo que queda en manos de los market makers. Escalera sin ruido: prima mínima, contratos mínimos, solo aperturas y sin spreads">Visión Ballenas</button>
+            <button className={ladder === "prueba4" ? "active" : ""} onClick={() => pickLadder("prueba4")} title="Visión Pro: réplica de Sof.IA Agent. Imán + / Imán − = mayor / menor flujo neto de gamma a ±50 pts; muro de compras y ventas, long/short por delta, GEX por volumen y charm, con todo el volumen al ask/bid de tastytrade">Visión Pro</button>
           </div>
           {ladder === "prueba3" && (
             <div className="view-toggle" style={{ alignItems: "center" }}>
@@ -2112,7 +2137,7 @@ export default function VisionFuturaTab() {
                 <span>Charm: piso {p4Calc.charm.pisos.map((x) => x.strike.toLocaleString("en-US")).join(", ") || "—"} · techo {p4Calc.charm.techos.map((x) => x.strike.toLocaleString("en-US")).join(", ") || "—"}</span>
                 <span style={{ fontSize: 12 }}>IV: {p4?.ivFuente === "marketsnack" ? "MarketSnack" : p4?.ivFuente === "guardada" ? "guardada" : "respaldo 15 %"} · volumen: {p4?.source === "marketsnack" ? "MarketSnack (5 min, respaldo)" : "tastytrade 1 min"}</span>
               </>) : (
-                <span>{p4Err ? `Prueba 4: ${p4Err} · reintentando cada 15 s…` : "Prueba 4: cargando el volumen por minuto de toda la sesión…"}</span>
+                <span>{p4Err ? `Visión Pro: ${p4Err} · reintentando cada 15 s…` : "Visión Pro: cargando el volumen por minuto de toda la sesión…"}</span>
               )}
             </div>
           )}
@@ -2177,9 +2202,11 @@ export default function VisionFuturaTab() {
             poc={layers.poc ? analyzePremarket(chartCandles.filter((c) => c.time < (tick ? cursorSec : Infinity))).poc : null}
             dots={layers.inusuales_ms ? unusualDots((tick ? replayUnusualMs : data.marketSnack?.unusual) ?? []) : []}
             spikes={layers.volumen_delta && vol && !isNightInst ? detectVolumeSpikes(vol.minutes, tick ? Math.floor(cursorSec / 60) * 60 : vol.asOfT, vol.sessionOpen) : []}
-            footnote={ladder === "prueba4" ? PRUEBA4_NOTA : ladder === "prueba3" ? `Prueba 3 · solo dinero grande (${p3Resumen}). Ventas / Compras = contratos netos de la sesión al ask − al bid (calls + puts), ▲▼ = contra hace 1 min. Barras, Contratos, Imán ± e Imán GEX × lado salen del mismo flujo filtrado.` : ladder === "prueba" ? `Mismos datos de Prueba con el diseño de SofIA. Ventas / Compras = agresor de Prueba en $ de prima (ventana ${windowLabel(pruebaWin)}; ▲▼ = contra la ventana anterior). Etiqueta = color de la barra + lado del agresor (verde+compras Compra call, verde+ventas Venta put, morada+compras Compra put, morada+ventas Venta call); Contratos = ese caso en el día. Barras = posicionamiento de Prueba acumulado del día (${(prueba?.data.unit ?? pruebaUnit) === "delta" ? "$ de delta" : "contratos"}). Imán + / Imán − = Imán GEX × lado; Piso / Techo = los clave de Prueba.` : undefined}
-            piso={ladder === "prueba4" ? (p4Calc?.charm.pisos[0] && layers.charm ? { strike: p4Calc.charm.pisos[0].strike, score: Math.abs(p4Calc.charm.pisos[0].charm) } : null) : pruebaView?.ladder.pisos[0] ? { strike: pruebaView.ladder.pisos[0].strike, score: pruebaView.ladder.pisos[0].score } : null}
-            techo={ladder === "prueba4" ? (p4Calc?.charm.techos[0] && layers.charm ? { strike: p4Calc.charm.techos[0].strike, score: Math.abs(p4Calc.charm.techos[0].charm) } : null) : pruebaView?.ladder.techos[0] ? { strike: pruebaView.ladder.techos[0].strike, score: pruebaView.ladder.techos[0].score } : null}
+            footnote={ladder === "prueba4" ? PRUEBA4_NOTA : ladder === "prueba3" ? `Visión Ballenas · solo dinero grande (${p3Resumen}). Ventas / Compras = contratos netos de la sesión al ask − al bid (calls + puts), ▲▼ = contra hace 1 min. Barras, Contratos, Imán ± e Imán GEX × lado salen del mismo flujo filtrado.` : ladder === "prueba" ? `Mismos datos de Prueba con el diseño de SofIA. Ventas / Compras = agresor de Prueba en $ de prima (ventana ${windowLabel(pruebaWin)}; ▲▼ = contra la ventana anterior). Etiqueta = color de la barra + lado del agresor (verde+compras Compra call, verde+ventas Venta put, morada+compras Compra put, morada+ventas Venta call); Contratos = ese caso en el día. Barras = posicionamiento de Prueba acumulado del día (${(prueba?.data.unit ?? pruebaUnit) === "delta" ? "$ de delta" : "contratos"}). Imán + / Imán − = Imán GEX × lado; Piso / Techo = los clave de Prueba.` : undefined}
+            ultimaHora={p4UltimaHora}
+            empujeHora={p4UltimaHora ? p4Calc?.empujeHora ?? null : null}
+            piso={ladder === "prueba4" ? (p4Calc?.charm.pisos[0] && (layers.charm || p4UltimaHora) ? { strike: p4Calc.charm.pisos[0].strike, score: Math.abs(p4Calc.charm.pisos[0].charm) } : null) : pruebaView?.ladder.pisos[0] ? { strike: pruebaView.ladder.pisos[0].strike, score: pruebaView.ladder.pisos[0].score } : null}
+            techo={ladder === "prueba4" ? (p4Calc?.charm.techos[0] && (layers.charm || p4UltimaHora) ? { strike: p4Calc.charm.techos[0].strike, score: Math.abs(p4Calc.charm.techos[0].charm) } : null) : pruebaView?.ladder.techos[0] ? { strike: pruebaView.ladder.techos[0].strike, score: pruebaView.ladder.techos[0].score } : null}
             fallbackBars={pruebaView?.ladder.bars.map((b) => ({ strike: b.strike, net: b.net })) ?? []}
             esLabel={labels.future ?? "/ES"}
             mainLabel={labels.main}

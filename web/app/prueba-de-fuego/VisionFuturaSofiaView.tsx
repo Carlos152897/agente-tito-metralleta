@@ -54,7 +54,14 @@ export interface SofiaStrikeData {
   neto: number;
   /** El mismo agresor en la referencia anterior (flechas ▲▼). */
   netoPrev: number;
+  /** Visión Pro: contratos nuevos del último minuto por dirección (>0 empujan arriba: compra call / venta put). */
+  empuje?: number;
 }
+/** Mínimo de contratos nuevos en 1 min para marcar ▲ / ▼ en el strike (última hora). */
+const ENTRADA_MIN = 50;
+/** Veredicto de la última hora: mínimo de contratos y cuántas veces un lado debe superar al otro. */
+const VEREDICTO_MIN = 100;
+const VEREDICTO_RATIO = 1.5;
 /** Color del Imán GEX × lado en esta vista (distinto a los imanes por defecto). */
 const GEXL = "#c4b5fd";
 const ACCION_COLOR: Record<Accion, string> = {
@@ -135,6 +142,14 @@ interface Props {
    * strike, al inicio de la gráfica, y una línea de puntos desde que se marcó. Solo los strikes de mayor interés.
    */
   zonas?: ZonaVista[] | null;
+  /**
+   * Última hora (Visión Pro; Carlos, 18-dic: "cuando sea las 3 de la tarde… un circulito donde está el piso y el
+   * techo… y al lado del strike una flecha y yo ya sé que entraron muchos contratos"). Sin alertas: desde las
+   * 15:00 NY marca Piso / Techo con línea y círculo en "ahora", y ▲ / ▼ en el strike donde entraron muchos contratos.
+   */
+  ultimaHora?: boolean;
+  /** Empuje acumulado desde las 15:00 por strike (>0 arriba, <0 abajo) para el veredicto de la última hora. */
+  empujeHora?: Map<number, number> | null;
 }
 
 export interface ZonaVista {
@@ -250,7 +265,8 @@ export default function VisionFuturaSofiaView(p: Props) {
   const TOP = p.gammaTotal != null ? 22 : 0;
   const HEAD = 26 + TOP;
   const FOOT = 22;
-  const W = 1240;
+  // 1256: 16 px más a la derecha para el círculo ▲ / ▼ junto a Contratos (como Sofía; Carlos, 18-dic).
+  const W = 1256;
   const X = {
     gexL: 4, gexW: 118, gexAxis: 64,
     strikeR: 228,
@@ -297,6 +313,30 @@ export default function VisionFuturaSofiaView(p: Props) {
   const cw = Math.max(1, ((X.midR - X.midL) / 390) * 0.7);
   const inRange = (k: number) => n > 0 && k <= p.rows[0].strike + 1e-9 && k >= p.rows[n - 1].strike - 1e-9;
 
+  // Entradas fuertes (última hora): cambio del neto Ventas/Compras contra hace 1 min. Se marcan los 3 más
+  // grandes que sean ≥ 50 contratos y ≥ 2× el cambio promedio de los strikes que se movieron.
+  // Flecha = DIRECCIÓN (Carlos, 18-dic: "me salen de los dos lados, no sé si elegir arriba o abajo"):
+  // ▲ verde = lo que entró empuja arriba (compra call / venta put), ▼ roja = abajo. Solo entre piso y techo.
+  const entradas = new Map<number, number>();
+  const entrePisoTecho = (k: number) => !p.piso || !p.techo || (k >= Math.min(p.piso.strike, p.techo.strike) - 1e-9 && k <= Math.max(p.piso.strike, p.techo.strike) + 1e-9);
+  if (p.ultimaHora && cp.agresor) {
+    const cambios = p.rows.filter((r) => entrePisoTecho(r.strike))
+      .map((r) => ({ k: r.strike, d: p.override?.get(r.strike)?.empuje ?? ((calc.neto1.get(r.strike) ?? 0) - (calc.neto0.get(r.strike) ?? 0)) }))
+      .filter((x) => x.d !== 0);
+    const prom = cambios.length ? cambios.reduce((a, x) => a + Math.abs(x.d), 0) / cambios.length : 0;
+    const umbral = Math.max(ENTRADA_MIN, 2 * prom);
+    cambios.filter((x) => Math.abs(x.d) >= umbral).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 3)
+      .forEach((x) => entradas.set(x.k, x.d));
+  }
+  // Veredicto de la última hora: suma del empuje desde las 15:00 entre piso y techo.
+  const veredicto = (() => {
+    if (!p.ultimaHora || !p.empujeHora || !p.empujeHora.size) return null;
+    let arriba = 0, abajo = 0;
+    for (const [k, v] of p.empujeHora) { if (!entrePisoTecho(k)) continue; if (v > 0) arriba += v; else abajo -= v; }
+    const tot = arriba + abajo;
+    const dir = tot < VEREDICTO_MIN ? null : arriba >= VEREDICTO_RATIO * abajo ? "arriba" : abajo >= VEREDICTO_RATIO * arriba ? "abajo" : null;
+    return { arriba: Math.round(arriba), abajo: Math.round(abajo), dir };
+  })();
   const segs = (cp.imanes ? p.magnets?.history ?? [] : []).filter((s) => inRange(s.strike) && s.start < p.toT);
   const stepPath = (kind: "pos" | "neg") => {
     let d = "";
@@ -388,6 +428,18 @@ export default function VisionFuturaSofiaView(p: Props) {
             <text x={X.gexL + X.gexW / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill={p.gammaTotal < 0 ? C.gexNeg : C.gexPos}>Γ total {fmtGex(p.gammaTotal)}</text>
           </g>
         )}
+        {veredicto && (() => {
+          const col = veredicto.dir === "arriba" ? "#12b76a" : veredicto.dir === "abajo" ? "#f04438" : "#98a2b3";
+          const txt = veredicto.dir === "arriba" ? "▲ Última hora: presión ARRIBA" : veredicto.dir === "abajo" ? "▼ Última hora: presión ABAJO" : "Última hora: sin dirección clara";
+          const full = `${txt} · ${nf(veredicto.arriba)} ▲ vs ${nf(veredicto.abajo)} ▼ (entre piso y techo, desde 15:00)`;
+          const w = full.length * 6.3 + 16;
+          return (
+            <g>
+              <rect x={X.midL + 8} y={2} width={w} height={18} rx={9} fill={CHIP_BG} stroke={col} strokeWidth={1.6} />
+              <text x={X.midL + 8 + w / 2} y={15} textAnchor="middle" fontSize={11} fontWeight={700} fill={col}>{full}</text>
+            </g>
+          );
+        })()}
         {/* Encabezados */}
         <g fontSize={10} fontWeight={600} transform={`translate(0 ${TOP})`}>
           <text x={X.gexL + 6} y={16} fill={C.text}><tspan fill={C.gexNeg}>◀ GEX −</tspan> · <tspan fill={C.gexPos}>GEX + ▶</tspan></text>
@@ -461,6 +513,17 @@ export default function VisionFuturaSofiaView(p: Props) {
                 return fills.map((f, fi) => (
                   <rect key={f.t} x={x0 + (w / fills.length) * fi} y={y + 2} width={w / fills.length} height={ROW - 4} rx={3} fill={f.c}><title>{f.t}</title></rect>
                 ));
+              })()}
+              {entradas.has(r.strike) && (() => {
+                const d = entradas.get(r.strike)!;
+                const col = d > 0 ? "#12b76a" : "#f04438";
+                return (
+                  <g>
+                    <circle cx={X.contR + 13} cy={y + ROW / 2} r={7.5} fill={col} />
+                    <text x={X.contR + 13} y={y + ROW / 2 + 3.5} textAnchor="middle" fontSize={10} fontWeight={800} fill="#fff">{d > 0 ? "▲" : "▼"}</text>
+                    <title>{`${nf(r.strike)}: entraron ${nf(Math.abs(d))} contratos que empujan ${d > 0 ? "ARRIBA (compra call / venta put)" : "ABAJO (compra put / venta call)"} en el último minuto`}</title>
+                  </g>
+                );
               })()}
               <text x={X.strikeR} y={cy} textAnchor="end" fontSize={11} fill={
                 (p.magneto != null && Math.abs(p.magneto - r.strike) < 1e-6) || (p.nivelesEnCelda && (p.techo?.strike === r.strike || p.piso?.strike === r.strike)) ? ON_FILL : C.text
@@ -564,6 +627,14 @@ export default function VisionFuturaSofiaView(p: Props) {
         {imanPos && inRange(imanPos.strike) && <line x1={nowX} x2={X.midR} y1={yOf(imanPos.strike)} y2={yOf(imanPos.strike)} stroke={C.imanPos} strokeWidth={1.2} />}
         {gexPos && inRange(gexPos.strike) && <line x1={nowX} x2={X.midR} y1={yOf(gexPos.strike)} y2={yOf(gexPos.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />}
         {gexNeg && inRange(gexNeg.strike) && <line x1={nowX} x2={X.midR} y1={yOf(gexNeg.strike)} y2={yOf(gexNeg.strike)} stroke={GEXL} strokeWidth={1.2} strokeDasharray="4 3" />}
+        {/* Última hora: Piso / Techo con línea y círculo en "ahora", como el spot. */}
+        {p.ultimaHora && ([[p.techo, C.techo], [p.piso, C.piso]] as const).map(([lv, col], i) => lv && inRange(lv.strike) ? (
+          <g key={`niv${i}`}>
+            <line x1={nowX} x2={X.midR} y1={yOf(lv.strike)} y2={yOf(lv.strike)} stroke={col} strokeWidth={1.6} />
+            <circle cx={nowX} cy={yOf(lv.strike)} r={6} fill="none" stroke={col} strokeWidth={2.2} />
+            <circle cx={nowX} cy={yOf(lv.strike)} r={2.2} fill={col} />
+          </g>
+        ) : null)}
         {/* Etiquetas: se acomodan para no encimarse (Carlos, 2-dic: "no quiero que se sobrepongan… ahora no veo
             el imán positivo ni el spot"). Si una se mueve de su nivel, una rayita la une a su strike. */}
         {chipsLayout().map((c) => (
