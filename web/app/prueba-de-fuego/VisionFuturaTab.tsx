@@ -1025,9 +1025,18 @@ export default function VisionFuturaTab() {
   const pickLadder = (m: LadderMode) => {
     // Prueba 2 (Carlos, 2-dic): se abre en OTRA pestaña del navegador con el mismo instrumento; si el
     // navegador bloquea la ventana, se abre aquí. En esa pestaña, elegir otra vista quita ?vista=.
-    // Con solo Visión Ballenas y Visión Pro (18-dic) se cambia en la MISMA pestaña y se guarda la elección.
+    // Visión Ballenas y Visión Pro (Carlos, 22-dic): la otra vista se abre en OTRA pestaña del navegador con
+    // el mismo instrumento (?vf=, ?vista=); esta pestaña se queda como estaba. Si el navegador bloquea la
+    // ventana, se cambia aquí mismo como antes.
     if (m === "prueba2" || m === "prueba3" || m === "prueba4") {
       if (ladder === m) return;
+      try {
+        const nu = new URL(window.location.href);
+        nu.searchParams.set("vf", inst);
+        nu.searchParams.set("vista", m);
+        const w = window.open(nu.toString(), "_blank");
+        if (w) return;
+      } catch { /* ignorar: se cambia aquí */ }
       setLadder(m);
       try {
         window.localStorage.setItem(KEY_LADDER, m);
