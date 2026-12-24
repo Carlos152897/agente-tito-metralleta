@@ -176,6 +176,8 @@ async function computeReport(inst: string, date: string, nowMs: number): Promise
   const cfg = instrumentOf(inst);
   const prevDate = prevWeekday(date);
   const isIndex = !!cfg.tastyMain.index;
+  // Primer cálculo con el mercado ya abierto (no hubo lectura de pre-mercado).
+  const inSession = nowMs >= nyTimeMs(date, "09:30");
 
   const [futInfo, nested, prevBars] = await Promise.all([
     cfg.future ? activeFutureInfo(cfg.future).catch(() => null) : Promise.resolve(null),
@@ -184,14 +186,17 @@ async function computeReport(inst: string, date: string, nowMs: number): Promise
   ]);
   const quotes = await fetchLiveQuotes({
     index: [...new Set([cfg.tastyMain.index, "VIX"].filter((x): x is string => !!x))],
-    equity: cfg.tastyMain.equity ? [cfg.tastyMain.equity] : [],
+    equity: cfg.tastyMain.equity ? [cfg.tastyMain.equity] : inst === "NQ" ? ["QQQ"] : [],
     future: futInfo ? [futInfo.symbol] : [],
   });
   const mainQ = quotes.get(cfg.main);
 
   // Cierre anterior: el índice no se mueve fuera de horario (su "last" ES el cierre);
   // la acción sí (pre/post-market): su cierre sale de la sesión anterior.
-  const prevClose = isIndex ? mainQ?.price ?? prevBars?.close ?? null : prevBars?.close ?? mainQ?.prevClose ?? null;
+  // Con el mercado abierto el "last" del índice ya es el precio de HOY: usarlo como cierre sumaba el gap dos veces.
+  const prevClose = isIndex
+    ? (inSession ? mainQ?.prevClose ?? prevBars?.close : mainQ?.price ?? prevBars?.close) ?? null
+    : prevBars?.close ?? mainQ?.prevClose ?? null;
   if (!prevClose) throw new Error(`Sin cierre anterior de ${cfg.main}.`);
 
   // Futuro: precio ahora, al cierre de las 4 pm y máx/mín de la noche (velas de 5 min).
@@ -211,7 +216,10 @@ async function computeReport(inst: string, date: string, nowMs: number): Promise
 
   let spot: number;
   let spotSource: string;
-  if (isIndex && future?.atPrevClose != null) {
+  if (isIndex && inSession && mainQ?.price) {
+    spot = mainQ.price;
+    spotSource = "precio en vivo de tastytrade";
+  } else if (isIndex && future?.atPrevClose != null) {
     spot = prevClose + (future.last - future.atPrevClose);
     spotSource = `${future.symbol} ${future.last.toFixed(2)} vs ${future.atPrevClose.toFixed(2)} al cierre`;
   } else if (!isIndex) {
@@ -228,9 +236,12 @@ async function computeReport(inst: string, date: string, nowMs: number): Promise
   const optTicker = inst === "NQ" ? "QQQ" : cfg.msTicker;
   let ratio = 1;
   if (inst === "NQ") {
-    const qqq = await chartBars("QQQ", prevDate);
-    if (!qqq) throw new Error("Sin cierre de QQQ para convertir sus opciones a NDX.");
-    ratio = prevClose / qqq.close;
+    // Respaldo: repetición guardada de QQQ y, ya en sesión, el cierre anterior de tastytrade.
+    const qqqClose = (await chartBars("QQQ", prevDate))?.close
+      ?? (await sessionBars("QQQ", prevDate))?.close
+      ?? (inSession ? quotes.get("QQQ")?.prevClose : null);
+    if (!qqqClose) throw new Error("Sin cierre de QQQ para convertir sus opciones a NDX.");
+    ratio = prevClose / qqqClose;
   }
   const conv = (k: number) => Math.round(k * ratio * 100) / 100;
   const optNested = inst === "NQ" ? await nestedFor("QQQ").catch(() => []) : nested;
