@@ -16,6 +16,7 @@ import {
 } from "@/lib/contractSearchFavoritesLocal";
 import { marketDateStr } from "@/lib/occ";
 import type { ContractSearchSseEvent } from "./types";
+import ComprasGrandes from "./ComprasGrandes";
 
 const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 const pct = (n: number) => `${n >= 0 ? "+" : ""}${n.toFixed(1)}%`;
@@ -177,6 +178,7 @@ export default function ContractSearchTab() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <ComprasGrandes />
       <div className="card" style={{ gap: 8 }}>
         <div style={{ fontWeight: 700, fontSize: 16 }}>Búsqueda de contratos</div>
         <p className="wheel-disclaimer" style={{ fontSize: 13, lineHeight: 1.6 }}>
