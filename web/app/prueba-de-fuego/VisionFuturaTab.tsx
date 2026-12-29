@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import VisionFuturaAlerts from "./VisionFuturaAlerts";
+import ComprasGrandesAvisos from "./ComprasGrandesAvisos";
 import VisionFuturaSpreads from "./VisionFuturaSpreads";
 import VisionFuturaAmiga from "./VisionFuturaAmiga";
 import VisionFuturaLottos from "./VisionFuturaLottos";
@@ -1742,6 +1743,7 @@ export default function VisionFuturaTab() {
     <FutureFirstContext.Provider value={{ on: inst === "NQ", label: labels.future, basis: tick ? null : view.conversion.esBasis ?? null }}>
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-md)" }}>
       {instrumentBar}
+      {!isNightInst && <ComprasGrandesAvisos activo={instrumentOf(inst).msTicker} label={labels.main} pausado={mode === "repeticion"} />}
       {isNightInst && (
         <div className="card" style={{ gap: 6, padding: 14, borderColor: "var(--amber)", fontSize: 13 }}>
           <b>🌙 Modo noche · {labels.main}</b>

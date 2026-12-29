@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RawTrade } from "./flow";
-import { comprasGrandes, sesiones, venceCorto } from "./comprasGrandes";
+import { comprasGrandes, comprasRecientes, juntarAvisos, sesiones, venceCorto } from "./comprasGrandes";
 
 const NOW = new Date("2026-12-29T21:00:00Z");
 let id = 0;
@@ -23,6 +23,16 @@ describe("comprasGrandes", () => {
     const otra = { symbol: "SPXW261229P07300000", side: "BIDSIDE" };
     expect(comprasGrandes([spx(), spx(otra)], NOW).filas).toHaveLength(0);
     expect(comprasGrandes([spx(), spx({ ...otra, size: 350 })], NOW).filas).toHaveLength(1);
+  });
+  it("avisos: espera 3 s y junta el mismo contrato dentro de 1 minuto", () => {
+    const spx = (iso: string, size: number) => t({ symbol: "SPXW261229P07380000", size, premium: size * 100, asset_price: 7400, timestamp: iso });
+    const raw = [spx("2026-12-29T20:59:00Z", 600), spx("2026-12-29T20:59:40Z", 400), spx("2026-12-29T20:59:59Z", 300)];
+    const ops = comprasRecientes(raw, NOW);
+    expect(ops.map((o) => o.contratos)).toEqual([600, 400]);
+    const a = juntarAvisos([], ops, 1);
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ activo: "SPX", tipo: "put", strike: 7380, contratos: 1000, operaciones: 2 });
+    expect(juntarAvisos(a, [{ ...ops[0], id: 99, t: ops[0].t + 120_000 }], 2)).toHaveLength(2);
   });
   it("operaciones chicas no se suman para llegar a 2,000", () => {
     expect(comprasGrandes([t({ size: 1500 }), t({ size: 1500 })], NOW).filas).toHaveLength(0);

@@ -135,13 +135,14 @@ function muyItm(r: FlowRow): boolean {
   return itm && (Math.abs(r.delta) >= DELTA_MUY_ITM || r.delta === 0);
 }
 
-export function comprasGrandes(raw: RawTrade[], now: Date): ComprasGrandes {
+/** Las operaciones que pasan todos los filtros, una por una. */
+export function filtrarCompras(raw: RawTrade[], now: Date): { ops: FlowRow[]; conteo: ComprasConteo } {
   // La paginación puede repetir un trade entre páginas.
   const unicos = [...new Map(raw.map((t) => [t.id, t])).values()];
   const rows = classifyFlow(unicos, now).rows.filter((r) => r.size >= minimoDe(activoDe(r.underlying)));
   const patas = conOtraPata(rows);
   const conteo: ComprasConteo = { revisadas: rows.length, quedan: 0, porLado: 0, porSpread: 0, porAcciones: 0, porMuyItm: 0, porVencimiento: 0 };
-  const grupos = new Map<string, FlowRow[]>();
+  const ops: FlowRow[] = [];
   for (const r of rows) {
     if (r.type === "unknown" || r.strike == null || r.expiration == null) continue;
     if (r.aggression !== "ask") { conteo.porLado++; continue; }
@@ -151,6 +152,15 @@ export function comprasGrandes(raw: RawTrade[], now: Date): ComprasGrandes {
     if (muyItm(r)) { conteo.porMuyItm++; continue; }
     if (!venceCorto(r)) { conteo.porVencimiento++; continue; }
     conteo.quedan++;
+    ops.push(r);
+  }
+  return { ops, conteo };
+}
+
+export function comprasGrandes(raw: RawTrade[], now: Date): ComprasGrandes {
+  const { ops, conteo } = filtrarCompras(raw, now);
+  const grupos = new Map<string, FlowRow[]>();
+  for (const r of ops) {
     const g = grupos.get(r.symbol);
     if (g) g.push(r); else grupos.set(r.symbol, [r]);
   }
@@ -176,4 +186,61 @@ export function comprasGrandes(raw: RawTrade[], now: Date): ComprasGrandes {
   const suma = (tipo: "call" | "put") => filas.filter((f) => f.tipo === tipo)
     .reduce((s, f) => ({ contratos: s.contratos + f.contratos, prima: s.prima + f.prima }), { contratos: 0, prima: 0 });
   return { filas, conteo, calls: suma("call"), puts: suma("put") };
+}
+
+// ───────────────────────── Avisos en VisionFutura ─────────────────────────
+
+/** Se espera esto antes de avisar: la otra pata de un spread puede llegar un poco después. */
+export const ESPERA_AVISO_MS = 3_000;
+
+export interface OperacionReciente {
+  id: number;
+  symbol: string;
+  activo: string;
+  tipo: "call" | "put";
+  strike: number;
+  exp: string;
+  contratos: number;
+  prima: number;
+  /** ms */
+  t: number;
+}
+
+/** Compras grandes ya reposadas, de la más vieja a la más nueva. */
+export function comprasRecientes(raw: RawTrade[], now: Date): OperacionReciente[] {
+  return filtrarCompras(raw, now).ops
+    .map((r) => ({ id: r.id, symbol: r.symbol, activo: activoDe(r.underlying), tipo: r.type as "call" | "put", strike: r.strike!, exp: r.expiration!, contratos: r.size, prima: r.premium, t: Date.parse(r.timestamp) }))
+    .filter((o) => now.getTime() - o.t >= ESPERA_AVISO_MS)
+    .sort((a, b) => a.t - b.t);
+}
+
+export interface Aviso {
+  symbol: string;
+  activo: string;
+  tipo: "call" | "put";
+  strike: number;
+  exp: string;
+  contratos: number;
+  prima: number;
+  operaciones: number;
+  /** Hora de la primera y la última operación (ms). */
+  desde: number;
+  t: number;
+  /** Cuándo se mostró o se actualizó en pantalla (ms). */
+  visto: number;
+}
+
+export const JUNTAR_MS = 60_000;
+
+/** Suma las operaciones nuevas a los avisos: el mismo contrato dentro de 1 minuto es un solo aviso que crece. */
+export function juntarAvisos(avisos: Aviso[], nuevas: OperacionReciente[], ahora: number): Aviso[] {
+  const out = avisos.map((a) => ({ ...a }));
+  for (const o of nuevas) {
+    const a = out.find((x) => x.symbol === o.symbol && o.t - x.desde <= JUNTAR_MS && x.desde - o.t <= JUNTAR_MS);
+    if (a) {
+      a.contratos += o.contratos; a.prima += o.prima; a.operaciones++;
+      a.desde = Math.min(a.desde, o.t); a.t = Math.max(a.t, o.t); a.visto = ahora;
+    } else out.push({ symbol: o.symbol, activo: o.activo, tipo: o.tipo, strike: o.strike, exp: o.exp, contratos: o.contratos, prima: o.prima, operaciones: 1, desde: o.t, t: o.t, visto: ahora });
+  }
+  return out;
 }

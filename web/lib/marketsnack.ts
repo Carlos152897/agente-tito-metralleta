@@ -70,6 +70,9 @@ export interface FetchFlowOptions {
   period?: string; // "1d" | "5d" | "1m"
   maxPages?: number;
   minPremium?: number; // filtro server-side: solo trades con premium ≥ este valor ($)
+  /** Rango exacto de hora (ISO) — para leer solo los últimos minutos. */
+  tsGte?: string;
+  tsLte?: string;
   minSize?: number; // filtro server-side: solo trades con ≥ N contratos (probado en vivo 2026-12-29)
   targetDays?: number; // detener la paginación al cubrir N días hacia atrás
   /** Ventana de fecha exacta (YYYY-MM-DD, inclusive) — para reconstruir un día histórico. */
@@ -141,6 +144,8 @@ async function paginate(
       params.set("filter[premium][gte]", String(Math.floor(opts.minPremium)));
     }
     if (opts.minSize && opts.minSize > 0) params.set("filter[size][gte]", String(Math.floor(opts.minSize)));
+    if (opts.tsGte) params.set("filter[timestamp][gte]", opts.tsGte);
+    if (opts.tsLte) params.set("filter[timestamp][lte]", opts.tsLte);
     if (opts.dateGte) params.set("filter[date][gte]", opts.dateGte);
     if (opts.dateLte) params.set("filter[date][lte]", opts.dateLte);
     if (opts.side && opts.side.length > 0) {
