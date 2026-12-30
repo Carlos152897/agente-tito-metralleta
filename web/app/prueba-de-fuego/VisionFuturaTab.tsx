@@ -1738,12 +1738,22 @@ export default function VisionFuturaTab() {
     return { zonas, aviso: r.aviso, sigma: r.sigmaPts, fuenteSigma };
   })();
 
+  // Avisos de compras grandes debajo de VIX · SPY · QQQ (Carlos, 29-dic); de noche no hay flujo de MarketSnack.
+  const avisosCompras = isNightInst ? null : (
+    <ComprasGrandesAvisos
+      activo={instrumentOf(inst).msTicker}
+      label={instrumentOf(inst).msTicker}
+      repeticion={mode === "repeticion"}
+      replayDate={tick && replay ? replay.date : null}
+      replayMs={tick ? tickMs : null}
+    />
+  );
+
   return (
     <VisionLabelsContext.Provider value={labels}>
     <FutureFirstContext.Provider value={{ on: inst === "NQ", label: labels.future, basis: tick ? null : view.conversion.esBasis ?? null }}>
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-md)" }}>
       {instrumentBar}
-      {!isNightInst && <ComprasGrandesAvisos activo={instrumentOf(inst).msTicker} label={labels.main} pausado={mode === "repeticion"} />}
       {isNightInst && (
         <div className="card" style={{ gap: 6, padding: 14, borderColor: "var(--amber)", fontSize: 13 }}>
           <b>🌙 Modo noche · {labels.main}</b>
@@ -2231,6 +2241,7 @@ export default function VisionFuturaTab() {
               untilSec={tick ? cursorSec : vol ? vol.asOfT : null}
               hideTech
               compacto
+              debajo={avisosCompras}
             />
           )}
           </div>
@@ -2354,6 +2365,7 @@ export default function VisionFuturaTab() {
           zoomMinutes={zoom}
           replayDate={tick && replay ? replay.date : null}
           untilSec={tick ? cursorSec : null}
+          debajo={avisosCompras}
         />
       )}
       </div>

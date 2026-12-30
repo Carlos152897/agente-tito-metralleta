@@ -5,7 +5,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
-import { comprasGrandes, minimoDe, sesiones, type ComprasGrandes } from "@/lib/comprasGrandes";
+import { comprasGrandes, INDICES_MERCADO, minimoDe, sesiones, type ComprasGrandes } from "@/lib/comprasGrandes";
 import type { RawTrade } from "@/lib/flow";
 import { fetchFlow, fetchMarketFlow } from "@/lib/marketsnack";
 import { marketDateStr } from "@/lib/occ";
@@ -18,8 +18,6 @@ const DIR = join(process.cwd(), "data", "compras-grandes");
 const CACHE_MS = 20_000;
 const TIMEOUT_MS = 40_000;
 const MAX_PAGES = 100;
-/** Con todo el mercado se piden aparte, por su mínimo más bajo. */
-const INDICES_MERCADO = ["SPX", "NDX", "RUT", "XSP", "VIX"];
 
 export interface ComprasGrandesResponse extends ComprasGrandes {
   ticker: string | null;

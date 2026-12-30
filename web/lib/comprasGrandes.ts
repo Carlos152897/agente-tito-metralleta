@@ -32,6 +32,8 @@ export const activoDe = (raiz: string): string => RAIZ[raiz] ?? raiz;
 
 export const DIAS_SEMANAL = 7;
 const INDICES = new Set(["SPX", "XSP", "NDX", "XND", "RUT", "MRUT", "VIX", "DJX", "OEX", "XEO"]);
+/** Con todo el mercado, los índices se piden aparte por su mínimo más bajo. */
+export const INDICES_MERCADO = ["SPX", "NDX", "RUT", "XSP", "VIX"];
 export const esIndice = (activo: string): boolean => INDICES.has(activo);
 
 /** Tamaño mínimo (inclusive) que cuenta para ese activo. */
@@ -243,4 +245,15 @@ export function juntarAvisos(avisos: Aviso[], nuevas: OperacionReciente[], ahora
     } else out.push({ symbol: o.symbol, activo: o.activo, tipo: o.tipo, strike: o.strike, exp: o.exp, contratos: o.contratos, prima: o.prima, operaciones: 1, desde: o.t, t: o.t, visto: ahora });
   }
   return out;
+}
+
+/** En la repetición un paso es 1 minuto: cada aviso se queda 3 minutos de sesión para alcanzar a leerlo. */
+export const REPETICION_MS = 180_000;
+
+/** Avisos visibles con el cursor en `cursor` (ms). Sale solo de la hora: igual al avanzar, retroceder o saltar. */
+export function avisosRepeticion(ops: OperacionReciente[], cursor: number): Aviso[] {
+  // Se juntan desde más atrás para que un aviso no cambie de tamaño al ir saliendo de la ventana.
+  let out: Aviso[] = [];
+  for (const o of ops) if (o.t <= cursor && o.t > cursor - REPETICION_MS - 10 * JUNTAR_MS) out = juntarAvisos(out, [o], o.t);
+  return out.filter((a) => a.t > cursor - REPETICION_MS);
 }

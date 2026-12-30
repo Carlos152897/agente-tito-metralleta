@@ -6,7 +6,7 @@
 //   - "Vigía tecnológico": las 11 tecnológicas grandes y hacia dónde queda su Imán + mayor.
 // Datos: /api/vision-futura/contexto (lib/visionFuturaContextData.ts).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   TECH_WEIGHTS, stepAt, techReading,
   type TechCompany, type TechIndex, type TechPoint,
@@ -82,9 +82,11 @@ interface Props {
   claro?: boolean;
   /** Dentro de la tarjeta de la escalera (Prueba): 300 px y sin caja de tarjeta oscura. */
   compacto?: boolean;
+  /** Lo que va en la misma columna, debajo del panel (avisos de compras grandes). */
+  debajo?: ReactNode;
 }
 
-export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, untilSec, hideTech, claro, compacto }: Props) {
+export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, untilSec, hideTech, claro, compacto, debajo }: Props) {
   const T = claro ? CLARO : OSCURO;
   const [data, setData] = useState<ContextPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -164,6 +166,7 @@ export default function VisionFuturaContextPanel({ zoomMinutes, replayDate, unti
           </>
         )}
       </div>
+      {debajo}
     </div>
   );
 }

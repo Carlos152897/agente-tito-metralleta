@@ -80,6 +80,14 @@ async function main() {
     }
   }
 
+  // Compras direccionales grandes del día, para los avisos en la repetición (29-dic): MarketSnack borra los 0DTE.
+  try {
+    const { comprasDelDia } = await import("../../lib/comprasGrandesDia");
+    const { marketDateStr } = await import("../../lib/occ");
+    const c = await comprasDelDia(marketDateStr(now));
+    log(`Compras grandes ${c.date}: ${c.ops.length} (${c.fuente}).`);
+  } catch (e) { log(`Compras grandes: ${e instanceof Error ? e.message : e}`); }
+
   for (const inst of ["SPX", "SPY", "NQ", "QQQ"]) { // TSLA fuera (14-dic)
     try {
       const replay = await buildReplay(now, { inst });

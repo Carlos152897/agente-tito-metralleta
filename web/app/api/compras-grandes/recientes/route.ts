@@ -2,7 +2,7 @@
 // operación por operación, para los avisos en pantalla de VisionFutura. Mismos filtros que la tabla.
 // `en` (ISO) = como si fuera esa hora: sirve para probar con el mercado cerrado.
 
-import { comprasRecientes, minimoDe, type OperacionReciente } from "@/lib/comprasGrandes";
+import { comprasRecientes, INDICES_MERCADO, minimoDe, type OperacionReciente } from "@/lib/comprasGrandes";
 import { isMarketOpen } from "@/lib/marketHours";
 import { fetchFlow, fetchMarketFlow } from "@/lib/marketsnack";
 
@@ -12,7 +12,6 @@ export const dynamic = "force-dynamic";
 /** MarketSnack publica con ~30 s de retraso: se miran 3 minutos y la pantalla descarta lo ya avisado. */
 const VENTANA_MS = 180_000;
 const CACHE_MS = 8_000;
-const INDICES = ["SPX", "NDX", "RUT", "XSP", "VIX"];
 
 export interface ComprasRecientesResponse { abierto: boolean; ops: OperacionReciente[]; ahora: number }
 
@@ -22,7 +21,7 @@ async function leer(now: Date): Promise<ComprasRecientesResponse> {
   const base = { period: "1d", maxPages: 20, tsGte: new Date(now.getTime() - VENTANA_MS).toISOString(), tsLte: now.toISOString() };
   const rs = await Promise.all([
     fetchMarketFlow({ ...base, minSize: minimoDe("") }),
-    ...INDICES.map((i) => fetchFlow(i, { ...base, minSize: minimoDe(i) })),
+    ...INDICES_MERCADO.map((i) => fetchFlow(i, { ...base, minSize: minimoDe(i) })),
   ]);
   return { abierto: true, ops: comprasRecientes(rs.flatMap((r) => r.trades), now), ahora: now.getTime() };
 }
