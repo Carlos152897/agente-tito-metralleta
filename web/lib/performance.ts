@@ -148,6 +148,63 @@ export function calcularSemana(store: PerformanceStore, lunes: string, hoy: stri
   };
 }
 
+// ── Prueba de fondeo: consistencia (Carlos, 31-dic: su hoja de reglas) ──
+
+export const FONDEO = { meta: 3000, consistencia: 0.5, drawdown: 2000 } as const;
+
+export interface FondeoPerf {
+  /** Día desde el que cuenta la prueba: el primer balance puesto a mano. */
+  desde: string;
+  profit: number;
+  balance: number;
+  /** Mayor ganancia en un solo día (0 si ningún día fue ganador). */
+  mejorDia: number;
+  /** mejorDia ÷ profit; null si el profit no es positivo. */
+  consistencia: number | null;
+  /** Profit total para pasar: la meta, o más si el mejor día pesa más del 50 % de ella. */
+  necesario: number;
+  falta: number;
+  paso: boolean;
+  /** Lo más que se puede ganar en un día sin subir `necesario`. */
+  maximoDia: number;
+  /** Lo que todavía cabe hoy de ese máximo. */
+  maximoHoy: number;
+  /** Días que faltan como mínimo, y lo que hay que promediar para pasar en esos días. */
+  diasMinimos: number;
+  minimoDia: number;
+  /** El drawdown sube con el mejor cierre (sin contar hoy, que no ha cerrado). */
+  pisoCuenta: number;
+  margen: number;
+}
+
+export function calcularFondeo(store: PerformanceStore, hoy: string): FondeoPerf | null {
+  const desde = Object.keys(store.balances).sort()[0];
+  if (!desde) return null;
+  const inicial = store.balances[desde];
+  const porDia = new Map<string, number>();
+  for (const t of store.trades) if (t.fecha >= desde && t.fecha <= hoy) porDia.set(t.fecha, cent((porDia.get(t.fecha) ?? 0) + t.pnl));
+  let profit = 0, pico = inicial;
+  for (const f of [...porDia.keys()].sort()) {
+    profit = cent(profit + porDia.get(f)!);
+    if (f < hoy) pico = Math.max(pico, inicial + profit);
+  }
+  const { meta, consistencia: c, drawdown } = FONDEO;
+  const mejorDia = Math.max(0, ...porDia.values());
+  const necesario = cent(Math.max(meta, mejorDia / c));
+  const falta = cent(Math.max(0, necesario - profit));
+  const maximoDia = cent(necesario * c);
+  const diasMinimos = Math.ceil(falta / maximoDia);
+  const balance = cent(inicial + profit), pisoCuenta = cent(pico - drawdown);
+  return {
+    desde, profit, balance, mejorDia, necesario, falta, maximoDia, diasMinimos, pisoCuenta,
+    consistencia: profit > 0 ? mejorDia / profit : null,
+    paso: falta === 0,
+    maximoHoy: cent(Math.max(0, maximoDia - (porDia.get(hoy) ?? 0))),
+    minimoDia: diasMinimos ? Math.ceil((falta / diasMinimos) * 100) / 100 : 0,
+    margen: cent(Math.max(0, balance - pisoCuenta)),
+  };
+}
+
 // ── Cambios (los valida el servidor) ──
 
 // Mismos ids que EMOCIONES en lib/psicotrading.ts (se repiten aquí para no crear un ciclo de imports).

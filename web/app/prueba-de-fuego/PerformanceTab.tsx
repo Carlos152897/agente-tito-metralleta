@@ -6,8 +6,8 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import {
-  calcularSemana, hoyNy, lunesDe, MAX_TRADES_DIA, parseMonto, sumarDias,
-  type AccionPerf, type DiaPerf, type PerformanceStore, type SemanaPerf, type TradePerf,
+  calcularFondeo, calcularSemana, FONDEO, hoyNy, lunesDe, MAX_TRADES_DIA, parseMonto, sumarDias,
+  type AccionPerf, type DiaPerf, type FondeoPerf, type PerformanceStore, type SemanaPerf, type TradePerf,
 } from "@/lib/performance";
 import { EMOCIONES, notaSemanal, semanaCerrada, type NotaSemanal } from "@/lib/psicotrading";
 import s from "./Performance.module.css";
@@ -68,6 +68,7 @@ export default function PerformanceTab() {
   }, []);
 
   const sem = useMemo(() => (store ? calcularSemana(store, lunes, hoy) : null), [store, lunes, hoy]);
+  const fondeo = useMemo(() => (store ? calcularFondeo(store, hoy) : null), [store, hoy]);
   const limiteHoy = useMemo(() => (store ? calcularSemana(store, lunesDe(hoy), hoy).dias.find((d) => d.esHoy) ?? null : null), [store, hoy]);
 
   if (!sem || !store) {
@@ -123,6 +124,8 @@ export default function PerformanceTab() {
         </div>
       </section>
 
+      {fondeo && <PruebaFondeo f={fondeo} />}
+
       <section className={s.graficos}>
         <Tarjeta titulo="Ganancia o pérdida por día"><BarrasDia sem={sem} /></Tarjeta>
         <Tarjeta titulo="Ganancias vs. pérdidas"><GananciasPerdidas sem={sem} /></Tarjeta>
@@ -151,6 +154,48 @@ export default function PerformanceTab() {
 
 function Tarjeta({ titulo, children }: { titulo: string; children: ReactNode }) {
   return <div className={s.caja}><div className={s.titulo}>{titulo}</div>{children}</div>;
+}
+
+/** Regla de consistencia de la prueba de fondeo: ningún día puede pesar más del 50 % del profit total. */
+function PruebaFondeo({ f }: { f: FondeoPerf }) {
+  const pct = FONDEO.consistencia * 100;
+  const cumple = f.consistencia != null && f.consistencia <= FONDEO.consistencia;
+  const avance = Math.min(1, Math.max(0, f.profit / f.necesario));
+  return (
+    <section className={s.caja} aria-label="Prueba de fondeo">
+      <div className={s.titulo}>🎯 Prueba de fondeo · consistencia {pct}%</div>
+      <div className={s.suave}>Desde el {fechaCorta(f.desde)} · ningún día puede pesar más del {pct}% de tu ganancia total</div>
+      <div className={s.fondeo}>
+        <div>
+          <div className={s.etiqueta}>Máximo a ganar por día</div>
+          <div className={`${s.num} ${s.pos}`}>{usd(f.maximoDia)}</div>
+          <div className={s.suave}>{f.maximoHoy > 0 ? `Hoy te caben ${usd(f.maximoHoy)} más` : "Hoy ya llegaste al máximo"}. Si te pasas, sube lo que necesitas para aprobar.</div>
+        </div>
+        <div>
+          <div className={s.etiqueta}>Mínimo por día</div>
+          <div className={s.num}>{f.paso ? "—" : usd(f.minimoDia)}</div>
+          <div className={s.suave}>{f.paso ? "Ya no te falta nada." : `Para pasar en ${f.diasMinimos} ${f.diasMinimos === 1 ? "día" : "días"}, lo más rápido posible. Con menos también pasas, en más días.`}</div>
+        </div>
+        <div>
+          <div className={s.etiqueta}>Te falta</div>
+          <div className={s.num}>{usd(f.falta)}</div>
+          <div className={s.medidor} role="meter" aria-valuemin={0} aria-valuemax={f.necesario} aria-valuenow={Math.min(f.necesario, Math.max(0, f.profit))} aria-label="Avance hacia la meta"><div style={{ width: `${avance * 100}%`, background: VERDE }} /></div>
+          <div className={s.suave}>Llevas <b className={tono(f.profit)}>{usdSigno(f.profit)}</b> de {usd(f.necesario)}</div>
+        </div>
+        <div>
+          <div className={s.etiqueta}>Consistencia actual</div>
+          <div className={`${s.num} ${f.consistencia == null ? "" : cumple ? s.pos : s.neg}`}>{f.consistencia == null ? "—" : `${(f.consistencia * 100).toFixed(1)}%`}</div>
+          <div className={s.suave}>{f.consistencia == null ? "Se calcula cuando estés en ganancia." : cumple ? "Cumples la regla." : `Tiene que bajar a ${pct}% o menos.`} Mejor día: {usd(f.mejorDia)}</div>
+        </div>
+        <div>
+          <div className={s.etiqueta}>Margen antes del drawdown</div>
+          <div className={`${s.num} ${f.margen === 0 ? s.neg : ""}`}>{usd(f.margen)}</div>
+          <div className={s.suave}>No cierres debajo de {usd(f.pisoCuenta)}</div>
+        </div>
+      </div>
+      {f.paso && <div className={s.pos}><b>✓ Meta y consistencia cumplidas</b></div>}
+    </section>
+  );
 }
 
 function MedidorLimite({ dia, limite }: { dia: DiaPerf | null; limite: number }) {

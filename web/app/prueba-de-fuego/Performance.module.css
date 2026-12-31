@@ -124,3 +124,7 @@
   .graficos, .dias, .psicoCols { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .medidor > div { transition: none; } }
+
+/* Prueba de fondeo (consistencia) */
+.fondeo { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px; margin-top: 14px; }
+.fondeo > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

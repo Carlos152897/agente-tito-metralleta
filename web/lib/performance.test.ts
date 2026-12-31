@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { aplicarAccion, calcularSemana, hoyNy, limiteDe, lunesDe, parseMonto, storeVacio, type AccionPerf, type PerformanceStore } from "./performance";
+import { aplicarAccion, calcularFondeo, calcularSemana, hoyNy, limiteDe, lunesDe, parseMonto, storeVacio, type AccionPerf, type PerformanceStore } from "./performance";
 
 const LUN = "2026-12-14", MIE = "2026-12-16";
 let n = 0;
@@ -59,6 +59,27 @@ describe("balance por día", () => {
     const w = calcularSemana(hacer(storeVacio(), trade(LUN, 120)), LUN, MIE);
     expect(w.balanceFinal).toBeNull();
     expect(w.pnl).toBe(120);
+  });
+});
+
+describe("prueba de fondeo", () => {
+  const con = (...dias: [string, number][]) => dias.reduce((s, [f, p]) => hacer(s, trade(f, p)), hacer(storeVacio(), { accion: "balance", lunes: LUN, monto: 50000 }));
+  it("un día de +352: los números de la hoja de Carlos", () => {
+    const f = calcularFondeo(con([LUN, 352]), MIE)!;
+    expect([f.profit, f.balance, f.consistencia, f.necesario, f.falta, f.maximoDia, f.diasMinimos, f.pisoCuenta]).toEqual([352, 50352, 1, 3000, 2648, 1500, 2, 48352]);
+    expect(f.minimoDia).toBe(1324);
+  });
+  it("con pérdidas acumuladas no hay consistencia y faltan más días", () => {
+    const f = calcularFondeo(con([LUN, 352], ["2026-12-15", -1203], [MIE, 373.5]), MIE)!;
+    expect([f.profit, f.consistencia, f.falta, f.diasMinimos, f.maximoHoy, f.margen]).toEqual([-477.5, null, 3477.5, 3, 1126.5, 1170.5]);
+  });
+  it("un día de más de 1,500 sube lo necesario", () => {
+    const f = calcularFondeo(con([LUN, 2000]), MIE)!;
+    expect([f.necesario, f.falta, f.maximoDia, f.paso]).toEqual([4000, 2000, 2000, false]);
+  });
+  it("pasa con 1,500 + 1,500 y sin balance no calcula", () => {
+    expect(calcularFondeo(con([LUN, 1500], ["2026-12-15", 1500]), MIE)!.paso).toBe(true);
+    expect(calcularFondeo(storeVacio(), MIE)).toBeNull();
   });
 });
 
