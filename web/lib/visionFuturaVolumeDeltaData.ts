@@ -15,8 +15,24 @@ import { bareSymbol, strikeMinutes, type OptBar, type StrikeMinute } from "./vis
 /** Velas en memoria por símbolo de DXLink (".SPXW261029C7720"), por minuto. */
 const store = new Map<string, { bars: Map<number, OptBar>; pulledAt: number }>();
 const REPULL_MS = 15_000;
-/** Si DXLink no dio nada, no se le vuelve a esperar hasta esta hora (mientras, respaldo de MarketSnack). */
-let dxDownUntil = 0;
+/**
+ * Si DXLink no dio nada, no se le vuelve a esperar hasta esta hora (mientras, respaldo de MarketSnack).
+ * Por instrumento y vencimiento (31-dic): era uno solo para todos y una falla de SPY apagaba también el SPX.
+ */
+const dxDownUntil = new Map<string, number>();
+/** Descargas de DXLink en fila, una conexión a la vez: varias a la vez chocan con el límite de sesiones. */
+let dxQueue: Promise<unknown> = Promise.resolve();
+/** Tope por turno (token + descarga), para que una petición colgada no trabe la fila. */
+const DX_TURN_MS = 20_000;
+function enFila<T>(job: () => Promise<T>): Promise<T> {
+  const p = dxQueue.then(() => {
+    let t: ReturnType<typeof setTimeout>;
+    const tope = new Promise<never>((_, no) => { t = setTimeout(() => no(new Error("DXLink: turno agotado")), DX_TURN_MS); });
+    return Promise.race([job(), tope]).finally(() => clearTimeout(t));
+  });
+  dxQueue = p.catch(() => undefined);
+  return p;
+}
 const DX_RETRY_MS = 2 * 60_000;
 /** Más viejas que esto (s), las velas de tastytrade se consideran trabadas. */
 const STALE_SEC = 180;
@@ -27,6 +43,8 @@ const STALE_SEC = 180;
  */
 const MS_BUCKET_SEC = 300;
 const MS_CACHE_MS = 60_000;
+/** Lo más que se espera al respaldo completo (la pantalla corta a los 45 s); lo que falte entra en el próximo ciclo. */
+const MS_BUDGET_MS = 12_000;
 const msStore = new Map<string, { at: number; bars: OptBar[] }>();
 async function msBars(occ: string, open: number): Promise<OptBar[]> {
   const c = msStore.get(occ);
@@ -41,14 +59,16 @@ async function msBars(occ: string, open: number): Promise<OptBar[]> {
 async function msStrikes(strikes: { k: number; callOcc: string; putOcc: string }[], open: number, fromT: number): Promise<Record<string, number[][]>> {
   const out: Record<string, number[][]> = {};
   const CONC = 8;
-  for (let i = 0; i < strikes.length; i += CONC) {
-    await Promise.all(strikes.slice(i, i + CONC).map(async (s) => {
+  const limite = Date.now() + MS_BUDGET_MS;
+  const tope = new Promise<void>((r) => setTimeout(r, MS_BUDGET_MS));
+  for (let i = 0; i < strikes.length && Date.now() < limite; i += CONC) {
+    await Promise.race([tope, Promise.all(strikes.slice(i, i + CONC).map(async (s) => {
       const [c, p] = await Promise.all([msBars(s.callOcc, open).catch(() => []), msBars(s.putOcc, open).catch(() => [])]);
       const mins = strikeMinutes(c.filter((b) => b.t >= fromT), p.filter((b) => b.t >= fromT));
       if (mins.length) out[String(s.k)] = mins.map((m) => [m.t, m.cA, m.cB, m.cV, m.pA, m.pB, m.pV]);
-    }));
+    }))]);
   }
-  return out;
+  return { ...out }; // copia: lo que siga llegando después del tope no cambia la respuesta
 }
 const occOf = (s: string | undefined | null) => (s ? s.replace(/\s+/g, "") : "");
 
@@ -83,6 +103,8 @@ const PULL_CHUNK = 40;
 const FUTURE_TOL_MS = 2 * 60_000;
 /** Con velas ya guardadas, lo más que se espera a la descarga nueva antes de responder. */
 const FRESH_WAIT_MS = 2_500;
+/** Primera carga: lo más que se espera (incluye la fila de otros instrumentos) antes de usar el respaldo. */
+const FIRST_WAIT_MS = 15_000;
 async function pullMany(reqs: { sym: string; fromMs: number }[], timeoutMs = 15_000): Promise<Map<string, OptBar[]>> {
   const out = new Map<string, OptBar[]>();
   if (reqs.length === 0 || typeof (globalThis as { WebSocket?: unknown }).WebSocket === "undefined") return out;
@@ -191,10 +213,11 @@ export async function loadVolumeDelta(inst: string, expiration: string, spot: nu
   // contratos que nunca se pidieron; si ya hay velas guardadas, se espera como máximo FRESH_WAIT_MS y
   // se responde con lo que haya (la descarga sigue en segundo plano y entra en el próximo ciclo).
   const firstTime = reqs.some((r) => !store.has(r.sym));
-  if (reqs.length > 0 && now >= dxDownUntil) {
+  let sinTurno = false;
+  if (reqs.length > 0 && now >= (dxDownUntil.get(key) ?? 0)) {
     let p = inflight.get(key);
     if (!p) {
-      p = pullMany(reqs).then((got) => {
+      p = enFila(() => pullMany(reqs)).then((got) => {
         const at = Date.now();
         for (const r of reqs) {
           const st = store.get(r.sym) ?? { bars: new Map<number, OptBar>(), pulledAt: 0 };
@@ -202,11 +225,11 @@ export async function loadVolumeDelta(inst: string, expiration: string, spot: nu
           st.pulledAt = at;
           store.set(r.sym, st);
         }
-        if (got.size === 0) dxDownUntil = at + DX_RETRY_MS;
-      }).catch(() => { dxDownUntil = Date.now() + DX_RETRY_MS; }).finally(() => inflight.delete(key));
+        if (got.size === 0) dxDownUntil.set(key, at + DX_RETRY_MS);
+      }).catch(() => { dxDownUntil.set(key, Date.now() + DX_RETRY_MS); }).finally(() => inflight.delete(key));
       inflight.set(key, p);
     }
-    if (firstTime) await p;
+    if (firstTime) sinTurno = await Promise.race([p.then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), FIRST_WAIT_MS))]);
     else await Promise.race([p, new Promise((r) => setTimeout(r, FRESH_WAIT_MS))]);
   }
 
@@ -244,11 +267,13 @@ export async function loadVolumeDelta(inst: string, expiration: string, spot: nu
   for (const s of [...strikes, ...(etf?.strikes ?? [])]) for (const sym of [s.call!, s.put!]) for (const t of store.get(sym)?.bars.keys() ?? []) if (t > newest) newest = t;
   const inSession = now - open > STALE_SEC * 1000 && now - open < 6.5 * 3600_000; // 9:33–16:00 NY
   const stale = inSession && newest > -Infinity && asOfT - newest > STALE_SEC;
-  if (stale) dxDownUntil = Math.max(dxDownUntil, now + DX_RETRY_MS);
+  if (stale) dxDownUntil.set(key, Math.max(dxDownUntil.get(key) ?? 0, now + DX_RETRY_MS));
   // tastytrade no dio nada (DXLink caído) o se quedó atrás: respaldo de MarketSnack.
-  if ((Object.keys(out).length === 0 || stale) && now < dxDownUntil) {
+  if ((Object.keys(out).length === 0 || stale) && (sinTurno || now < (dxDownUntil.get(key) ?? 0))) {
     // Siempre el día completo (está en caché 60 s): si el navegador venía de tastytrade, rearma todo.
-    const ms = await msStrikes(strikes.filter((s) => s.callOcc && s.putOcc), open, open / 1000).catch(() => ({}));
+    // Primero los strikes cerca del precio, por si se acaba el tiempo.
+    const cerca = strikes.filter((s) => s.callOcc && s.putOcc).sort((a, b) => Math.abs(a.k - spot) - Math.abs(b.k - spot));
+    const ms = await msStrikes(cerca, open, open / 1000).catch(() => ({}));
     if (Object.keys(ms).length > 0) {
       return { inst: cfg.id, expiration, sessionOpen: open / 1000, asOfT, strikes: ms, source: "marketsnack", resolutionSec: MS_BUCKET_SEC };
     }

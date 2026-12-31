@@ -24,11 +24,16 @@ const DIR = join(process.cwd(), "data", "vision-futura", "prueba4");
 
 const ivCache = new Map<string, { at: number; iv: Record<string, [number | null, number | null]> }>();
 const IV_TTL = 5 * 60_000;
+/** Si MarketSnack no contesta la cadena en este tiempo, se usa la IV anterior o la guardada. */
+const IV_WAIT_MS = 12_000;
 async function ivDe(msTicker: string, exp: string): Promise<Record<string, [number | null, number | null]> | null> {
   const key = `${msTicker}|${exp}`;
   const c = ivCache.get(key);
   if (c && Date.now() - c.at < IV_TTL) return c.iv;
-  const chain = await fetchOptionChainExtended(msTicker, exp);
+  const chain = await Promise.race([
+    fetchOptionChainExtended(msTicker, exp).catch(() => []),
+    new Promise<never[]>((r) => setTimeout(() => r([]), IV_WAIT_MS)),
+  ]);
   if (!chain.length) return c?.iv ?? null;
   const iv: Record<string, [number | null, number | null]> = {};
   for (const k of chain) {
@@ -105,6 +110,13 @@ export async function GET(req: Request) {
       ivDe(cfg.msTicker, exp).catch(() => null),
     ]);
     const fecha = fechaNy(vol.sessionOpen);
+    // Sin volumen de ninguna fuente (31-dic): una respuesta vacía borraba la escalera. Se da lo último grabado
+    // de hoy; si no hay, un error, y la pantalla conserva lo que tenía y reintenta.
+    if (Object.keys(vol.strikes).length === 0) {
+      const ultima = leer(inst, fecha);
+      if (ultima?.expiration === exp && Object.keys(ultima.strikes).length > 0) return NextResponse.json(ultima);
+      return NextResponse.json({ error: "tastytrade y MarketSnack no dieron volumen todavía" }, { status: 503 });
+    }
     const guardada = ivNuevo ? null : leer(inst, fecha);
     const iv = ivNuevo ?? (guardada?.expiration === exp ? guardada.iv : null) ?? {};
     const r: Prueba4Response = {
